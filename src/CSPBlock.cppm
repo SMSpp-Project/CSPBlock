@@ -27,8 +27,6 @@
 
 module;
 
-#include "CSPBlock.h"
-#include "CSPGlobalConstraints.h"
 #include "FlatZincCSPSolver.h"
 
 /*--------------------------------------------------------------------------*/
