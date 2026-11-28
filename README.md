@@ -27,9 +27,10 @@ and, where a cheap one is valid, a linear relaxation.
 
 A `CSPBlock` is read from a subset of FlatZinc, the language into which
 MiniZinc flattens a model for a solver (the documentation of `load()` lists
-the constraints and the annotations it reads), and written back into it; it
-is serialized into and deserialized out of netCDF like any other :Block. Its
-domains, universes, costs, weights and constraints can be changed or
+the constraints and the annotations it reads), and written back into it,
+the annotations of the search in its solve item included; it is serialized
+into and deserialized out of netCDF like any other :Block. Its domains,
+universes, costs, weights and constraints can be changed or
 extended, with the `CSPBlockMod` that tell the Solver what changed, and the
 `CSPBlockChange` restricts the domains as a branching does (assigning,
 removing or splitting a value) and brings them back.

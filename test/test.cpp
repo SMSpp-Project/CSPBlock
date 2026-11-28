@@ -9,7 +9,7 @@
  * physical changes and what each Modification says it changes [see
  * Modification::changes()], the CSPBlockChange with its undo, the
  * abstract representation against the physical one, and FlatZincCSPSolver
- * on the 4 queens [see BSPar.txt].
+ * on the 4 queens, with and without a search [see BSPar.txt].
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -85,7 +85,8 @@ static bool same( const CSPBlock & a , const CSPBlock & b )
 	 ( a.get_scopes() == b.get_scopes() ) &&
 	 ( a.get_parameters() == b.get_parameters() ) &&
 	 ( a.get_weights() == b.get_weights() ) &&
-	 ( a.get_active() == b.get_active() ) );
+	 ( a.get_active() == b.get_active() ) &&
+	 ( a.get_search() == b.get_search() ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -260,7 +261,34 @@ static void test_flatzinc( void )
  assert( ( ! b.is_satisfied( 5 , x ) ) && b.is_satisfied( 8 , x ) &&
 	 ( ! b.is_satisfied( 9 , x ) ) );
  assert( ! b.is_feasible( x ) );
+
+ // the search, over the variables of the CSPBlock
+ assert( b.get_search() ==
+	 "int_search([x0,x1,5],input_order,indomain_min,complete)" );
  round_trips( b );
+
+ // more annotations, bool_search over a variable of bool type and the
+ // names of the parameters
+ CSPBlock s;
+ load_string( s ,
+  "int: n = 2;\n"
+  "var bool: f;\n"
+  "var 1..3: a;\n"
+  "array [1..2] of var int: xs = [a, n];\n"
+  "constraint int_le(a, n);\n"
+  "solve :: seq_search([bool_search([f], input_order, indomain_max, "
+  "complete), int_search(xs, first_fail, indomain_split, complete)]) "
+  ":: restart_luby(n) satisfy;\n" );
+ assert( s.get_search() ==
+	 "seq_search([int_search([x0],input_order,indomain_max,complete),"
+	 "int_search([x1,2],first_fail,indomain_split,complete)]) :: "
+	 "restart_luby(2)" );
+ round_trips( s );
+ s.set_search( {} );
+ std::ostringstream o;
+ s.print( o , 'C' );
+ assert( o.str().find( "\nsolve satisfy;\n" ) != std::string::npos );
+ round_trips( s );
 
  // what is not supported, or wrong
  const auto bad = [ & ]( const std::string & t ) {
@@ -935,6 +963,16 @@ static void test_flatzinc_solver( void )
   assert( solver->compute() == Solver::kOK );
   assert( b.is_feasible( solver->get_solution() ) &&
 	  ( solver->get_solution()[ 0 ] == sol[ 0 ] ) );
+
+  // a search in the solve item is handed to the backend, and a
+  // satisfaction problem with a search is still solved exactly
+  b.set_search( "int_search([x0,x1,x2,x3],input_order,indomain_min,"
+		"complete)" );
+  b.chg_domains( Block::Subset{ 0 } ,
+		 CSPBlock::v_v_int{ { 1 , 2 , 3 , 4 } } );
+  assert( solver->compute() == Solver::kOK );
+  assert( b.is_feasible( solver->get_solution() ) );
+  b.set_search( {} );
   }
 
  bsc->clear();

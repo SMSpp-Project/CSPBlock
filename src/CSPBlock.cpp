@@ -266,6 +266,7 @@ class FznReader {
  CSPBlock::v_flag active;  ///< the activity of each constraint
  int obj_var = -1;    ///< the variable of the solve item, if any
  int obj_sign = 0;    ///< 1 to minimize it, -1 to maximize it
+ std::string search;  ///< the annotations of the solve item, if any
 
  private:
  static constexpr long long kMaxValues = 1 << 24;  ///< values of a range
@@ -952,10 +953,97 @@ class FznReader {
      }
   }
 
+ /// an annotation over the variables of the CSPBlock: the names of the
+ /// variables, of the arrays of them and of the parameters are replaced by
+ /// what they stand for, and bool_search is int_search
+ Expr rename( const Expr & x ) const {
+  Expr y = x;
+  if( x.t == Expr::kName ) {
+   if( auto it = m_var.find( x.s ) ; it != m_var.end() )
+    y.s = "x" + std::to_string( it->second );
+   else
+    if( auto a = m_var_array.find( x.s ) ; a != m_var_array.end() ) {
+     y.t = Expr::kArray;
+     for( const auto & t : a->second )
+      y.e.push_back( rename( term_expr( t ) ) );
+     }
+    else
+     if( auto p = m_par.find( x.s ) ; p != m_par.end() ) {
+      y.t = Expr::kInt;
+      y.i = p->second;
+      }
+     else
+      if( auto q = m_par_array.find( x.s ) ; q != m_par_array.end() ) {
+       y.t = Expr::kArray;
+       for( auto d : q->second ) {
+	Expr z;
+	z.t = Expr::kInt;
+	z.i = d;
+	y.e.push_back( z );
+	}
+       }
+   return( y );
+   }
+  if( ( x.t == Expr::kCall ) && ( x.s == "bool_search" ) )
+   y.s = "int_search";
+  for( auto & z : y.e )
+   z = rename( z );
+  return( y );
+  }
+
+ /// the expression of a term: the name of its variable, or its value
+ static Expr term_expr( const Term & t ) {
+  Expr x;
+  if( t.var >= 0 ) {
+   x.t = Expr::kName;
+   x.s = "x" + std::to_string( t.var );
+   }
+  else {
+   x.t = Expr::kInt;
+   x.i = t.val;
+   }
+  return( x );
+  }
+
+ /// appends the FlatZinc text of an expression to \p out
+ static void print_expr( std::string & out , const Expr & x ) {
+  const auto list = [ & ]( const char * open , const char * close ) {
+   out += open;
+   for( std::size_t i = 0 ; i < x.e.size() ; ++i ) {
+    if( i )
+     out += ",";
+    print_expr( out , x.e[ i ] );
+    }
+   out += close;
+   };
+  switch( x.t ) {
+   case( Expr::kInt ): out += std::to_string( x.i ); break;
+   case( Expr::kFloat ): {
+    std::ostringstream o;
+    o.precision( std::numeric_limits< double >::max_digits10 );
+    o << x.d;
+    out += o.str();
+    break;
+    }
+   case( Expr::kName ): out += x.s; break;
+   case( Expr::kString ): out += "\"" + x.s + "\""; break;
+   case( Expr::kArray ): list( "[" , "]" ); break;
+   case( Expr::kSet ): list( "{" , "}" ); break;
+   case( Expr::kRange ):
+    out += std::to_string( x.i ) + ".." + std::to_string( x.hi );
+    break;
+   case( Expr::kCall ): out += x.s; list( "(" , ")" ); break;
+   }
+  }
+
  /// reads the solve item
  void solve( void ) {
   ++f_p;  // "solve"
-  annotations();
+  for( const auto & x : annotations() ) {
+   if( ! search.empty() )
+    search += " :: ";
+   print_expr( search , rename( x ) );
+   }
   if( is_name( "satisfy" ) ) {
    ++f_p;
    return;
@@ -1118,6 +1206,7 @@ void CSPBlock::guts_of_destructor( void )
  v_param.clear();
  v_dbl().swap( v_weights );
  v_flag().swap( v_active );
+ std::string().swap( f_search );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1176,6 +1265,7 @@ void CSPBlock::load( std::istream & input , char frmt )
  auto active = std::move( r.active );
  const int ov = r.obj_var;
  const int os = r.obj_sign;
+ auto search = std::move( r.search );
 
  load( std::move( r.universes ) , std::move( r.kinds ) ,
        std::move( r.scopes ) , std::move( r.params ) ,
@@ -1207,6 +1297,7 @@ void CSPBlock::load( std::istream & input , char frmt )
 				 "have a group or none has" ) );
   set_variable_groups( std::move( groups ) );
   }
+ f_search = std::move( search );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1277,6 +1368,8 @@ void CSPBlock::deserialize( const netCDF::NcGroup & group )
  v_param = std::move( nb.v_param );
  v_weights = std::move( nb.v_weights );
  v_active = std::move( nb.v_active );
+ if( auto a = group.getAtt( "Search" ) ; ! a.isNull() )
+  a.getValues( f_search );
 
  Block::deserialize( group );
  }
@@ -1660,6 +1753,8 @@ void CSPBlock::serialize( netCDF::NcGroup & group ) const
 {
  Block::serialize( group );
 
+ if( ! f_search.empty() )
+  group.putAtt( "Search" , f_search );
  auto nv = group.addDim( "NumberVariables" , get_number_variables() );
  if( ! get_number_variables() )
   return;
@@ -1818,11 +1913,14 @@ void CSPBlock::print( std::ostream & output , char vlvl ) const
   output << ";" << std::endl;
   }
 
+ output << "solve ";
+ if( ! f_search.empty() )
+  output << ":: " << f_search << " ";
  if( ( ov >= 0 ) && ( ! annotate ) )
-  output << "solve " << ( os > 0 ? "minimize" : "maximize" ) << " x" << ov
-	 << ";" << std::endl;
+  output << ( os > 0 ? "minimize" : "maximize" ) << " x" << ov << ";"
+	 << std::endl;
  else
-  output << "solve satisfy;" << std::endl;
+  output << "satisfy;" << std::endl;
  output.precision( prec );
  }
 

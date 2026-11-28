@@ -29,6 +29,7 @@
 /*--------------------------------------------------------------------------*/
 
 #include <span>
+#include <string>
 #include <vector>
 
 #include "Block.h"
@@ -306,7 +307,11 @@ class CSPBlock : public Block
   * a variable, the costs of the values of its universe; group( g ) on a
   * variable, its group [see set_variable_groups()]; weight( w ) on a
   * constraint, which is soft with weight w; and inactive on a constraint.
-  * The other annotations are skipped. */
+  * The annotations of the solve item are the search of the CSPBlock [see
+  * set_search()], with the variables and the parameters they name replaced
+  * by those of the CSPBlock and bool_search by int_search, the variables
+  * of bool type being variables of int type of values 0 and 1. The other
+  * annotations are skipped. */
 
  void load( std::istream & input , char frmt = 0 ) override;
 
@@ -328,6 +333,20 @@ class CSPBlock : public Block
   * in SATBlock; the CSPBlock does not build the structure itself. */
 
  void set_variable_groups( v_int && groups );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// sets the search of the CSPBlock, part of the physical representation
+ /** Sets the search of the CSPBlock: the annotations of the solve item of
+  * FlatZinc, separated by " :: " and written over the variables x0, x1,
+  * ... of print(), e.g., "int_search([x0,x1,x2],input_order,indomain_min,
+  * complete)"; an empty \p search says that there is none. The search is
+  * not checked, and it does not change the problem: it is how a backend of
+  * constraint programming is asked to explore it, and print() writes it in
+  * the solve item [see FlatZincCSPSolver]. Hence, no Modification is
+  * issued, and a Solver that has already solved the CSPBlock does not
+  * solve it again because its search has changed. */
+
+ void set_search( std::string && search ) { f_search = std::move( search ); }
 
 /*--------------------- Methods for handling Variable ----------------------*/
  /// builds the abstract Variable: one integer ColVariable per variable
@@ -509,6 +528,13 @@ class CSPBlock : public Block
 
  [[nodiscard]] const v_int & get_variable_groups( void ) const {
   return( v_group );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns the search, empty if there is none [see set_search()]
+
+ [[nodiscard]] const std::string & get_search( void ) const {
+  return( f_search );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -766,7 +792,10 @@ class CSPBlock : public Block
   *
   * - the ubyte variable "Active", over "NumberConstraints", 1 for the
   *   active constraints and 0 for the inactive ones; it is absent if all
-  *   the constraints are active.
+  *   the constraints are active;
+  *
+  * - the string attribute "Search", the search of the CSPBlock [see
+  *   set_search()]; it is absent if there is none.
   *
   * Everything about the constraints is absent if there are none. */
 
@@ -822,6 +851,8 @@ class CSPBlock : public Block
  v_dbl v_weights;         ///< the weights of the constraints, +INF if hard
 
  v_flag v_active;         ///< 1 for each active constraint
+
+ std::string f_search;    ///< the annotations of the solve item, if any
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  // the abstract representation [see generate_abstract_variables() and

@@ -308,9 +308,14 @@ int FlatZincCSPSolver::compute( bool changedvars )
  if( ( f_status == kInfeasible ) && ( ! f_csp->all_hard() ) )
   f_status = kError;
  if( f_status == kOK ) {
+  // the solve item is the last line, "solve [:: <search>] satisfy;" when
+  // there is no objective
+  static const std::string satisfy = " satisfy;\n";
+  const bool sat = ( model.size() >= satisfy.size() ) &&
+                   ( model.compare( model.size() - satisfy.size() ,
+                                    satisfy.size() , satisfy ) == 0 );
   f_complete = f_complete && f_csp->all_hard() &&
-               ( ( ! f_csp->has_costs() ) ||
-                 ( model.find( "\nsolve satisfy;" ) == std::string::npos ) );
+               ( ( ! f_csp->has_costs() ) || ( ! sat ) );
   if( ! f_complete )
    f_status = kLowPrecision;
   }

@@ -44,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   battery checks it against the enumeration of the solutions, and
   `tools/install_flatzinc_backends.sh` installs the MiniZinc bundle
 
+- the search of a `CSPBlock`, i.e., the annotations of the solve item of
+  FlatZinc (e.g., `int_search`) over its variables, read by `load()`,
+  written back by `print()` and kept in netCDF as the attribute `Search`,
+  so that the backend of `FlatZincCSPSolver` explores the problem as the
+  instance asks
+
 ### Changed
 
 - the makefiles give the shared library of the module by default on Linux
