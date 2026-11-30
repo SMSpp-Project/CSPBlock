@@ -56,6 +56,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
   `lib/makefile-shared` of SMS++]
 
+- `FlatZincCSPSolver` and the stand-in for its backend include Boost.Process
+  1 only from `boost/process/v1`, where Boost has it from 1.86 on: on an
+  older Boost, CMake and the makefiles write into the build tree, for each
+  header at the top of `boost/process`, one in `boost/process/v1` that
+  includes it and makes `boost::process::v1` a name of `boost::process`
+  [see `shim/boost_process_v1.hpp.in`]
+
 ### Fixed
 
 - `FlatZincCSPSolver` runs its backend by Boost.Process instead of

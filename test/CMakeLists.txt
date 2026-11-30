@@ -32,6 +32,10 @@ add_test(NAME ${modName}_unit_test
 add_executable(${modName}_fake_backend fake_backend.cpp)
 target_link_libraries(${modName}_fake_backend PRIVATE Boost::boost)
 target_compile_features(${modName}_fake_backend PRIVATE cxx_std_20)
+if (EXISTS ${CSPBLOCK_BOOST_SHIM_DIR})
+    target_include_directories(${modName}_fake_backend PRIVATE
+            ${CSPBLOCK_BOOST_SHIM_DIR})
+endif ()
 add_dependencies(${modName}_unit_test ${modName}_fake_backend)
 set_tests_properties(${modName}_unit_test PROPERTIES ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:$<TARGET_FILE_DIR:${modName}_fake_backend>")

@@ -29,27 +29,17 @@
 #include <cstdint>
 #include <cstring>
 
-// Boost.Process 1, header-only on the std::filesystem: up to Boost 1.85 at
-// the top of boost/process, from Boost 1.86 in its v1 directory, the only
-// place from Boost 1.88 on
+// Boost.Process 1, header-only on the std::filesystem, from its v1
+// directory [see the shim in CMakeLists.txt for a Boost older than 1.86]
 #define BOOST_PROCESS_USE_STD_FS
-#if __has_include( <boost/process/v1/child.hpp> )
- #include <boost/process/v1/args.hpp>
- #include <boost/process/v1/child.hpp>
- #include <boost/process/v1/exe.hpp>
- #include <boost/process/v1/group.hpp>
- #include <boost/process/v1/io.hpp>
- #include <boost/process/v1/search_path.hpp>
- namespace bp = boost::process::v1;
-#else
- #include <boost/process/args.hpp>
- #include <boost/process/child.hpp>
- #include <boost/process/exe.hpp>
- #include <boost/process/group.hpp>
- #include <boost/process/io.hpp>
- #include <boost/process/search_path.hpp>
- namespace bp = boost::process;
-#endif
+#include <boost/process/v1/args.hpp>
+#include <boost/process/v1/child.hpp>
+#include <boost/process/v1/exe.hpp>
+#include <boost/process/v1/group.hpp>
+#include <boost/process/v1/io.hpp>
+#include <boost/process/v1/search_path.hpp>
+
+namespace bp = boost::process::v1;
 
 #include "FlatZincCSPSolver.h"
 

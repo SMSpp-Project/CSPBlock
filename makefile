@@ -32,6 +32,20 @@ CSPBkOBJ = $(CSPBkSDR)/obj/CSPBlock.o \
 
 CSPBkINC = -I$(CSPBkSDR)/include
 
+# compatibility shim for Boost.Process 1, which the sources include from
+# boost/process/v1: a Boost older than 1.86 has it only at the top of
+# boost/process, and for each header there one in $(CSPBkSHIM) includes it,
+# as in the CMake build [see shim/boost_process_v1.hpp.in]
+CSPBkBOOST = $(firstword $(foreach d, $(libBOOSTBSCDIR)/include /usr/include \
+	/usr/local/include /opt/homebrew/include /opt/local/include, \
+	$(if $(wildcard $(d)/boost/process.hpp),$(d))))
+CSPBkSHIM = $(CSPBkSDR)/obj/boost-shim
+ifeq ($(wildcard $(CSPBkBOOST)/boost/process/v1/child.hpp),)
+CSPBkBPH = $(filter-out %/v2.hpp,$(wildcard $(CSPBkBOOST)/boost/process/*.hpp))
+CSPBkSHIMH = $(addprefix $(CSPBkSHIM)/boost/process/v1/,$(notdir $(CSPBkBPH)))
+CSPBkINC += -I$(CSPBkSHIM)
+endif
+
 CSPBkH   = $(CSPBkSDR)/include/CSPBlock.h \
            $(CSPBkSDR)/include/CSPGlobalConstraints.h \
            $(CSPBkSDR)/include/FlatZincCSPSolver.h
@@ -47,6 +61,7 @@ $(eval $(call SMSppMODrule,CSPBk,$(CSPBkSDR),CSPBlock,\
 
 clean::
 	rm -f $(CSPBkOBJ) $(CSPBkSDR)/*~
+	rm -rf $(CSPBkSHIM)
 
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
@@ -57,8 +72,12 @@ $(CSPBkSDR)/obj/CSPBlock.o: $(CSPBkSDR)/src/CSPBlock.cpp \
 	$(CSPBkINC) $(SMS++INC) $(SW)
 
 $(CSPBkSDR)/obj/FlatZincCSPSolver.o: \
-	$(CSPBkSDR)/src/FlatZincCSPSolver.cpp $(CSPBkH) $(SMS++OBJ)
+	$(CSPBkSDR)/src/FlatZincCSPSolver.cpp $(CSPBkH) $(CSPBkSHIMH) $(SMS++OBJ)
 	$(CC) -c $(CSPBkSDR)/src/FlatZincCSPSolver.cpp -o $@ \
 	$(CSPBkINC) $(SMS++INC) $(SW)
+
+$(CSPBkSHIM)/boost/process/v1/%.hpp: $(CSPBkSDR)/shim/boost_process_v1.hpp.in
+	mkdir -p $(@D)
+	sed 's|@hdr@|$*.hpp|g' $< > $@
 
 ########################## End of makefile ###################################

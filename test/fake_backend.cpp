@@ -36,17 +36,11 @@
 
 // Boost.Process 1, as in FlatZincCSPSolver.cpp
 #define BOOST_PROCESS_USE_STD_FS
-#if __has_include( <boost/process/v1/child.hpp> )
- #include <boost/process/v1/child.hpp>
- #include <boost/process/v1/args.hpp>
- #include <boost/process/v1/exe.hpp>
- namespace bp = boost::process::v1;
-#else
- #include <boost/process/child.hpp>
- #include <boost/process/args.hpp>
- #include <boost/process/exe.hpp>
- namespace bp = boost::process;
-#endif
+#include <boost/process/v1/args.hpp>
+#include <boost/process/v1/child.hpp>
+#include <boost/process/v1/exe.hpp>
+
+namespace bp = boost::process::v1;
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- MAIN ------------------------------------*/
