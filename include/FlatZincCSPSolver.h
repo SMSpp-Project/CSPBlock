@@ -296,10 +296,13 @@ class FlatZincCSPSolver : public Solver
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// true if the backend of strFlatZincSolver is found on the PATH
+ /// true if the backend of strFlatZincSolver is installed
  /** Returns true if strFlatZincSolver is not empty and is found and
-  * executable, on the PATH if it has no directory and as a path otherwise;
-  * a test checks it to skip when no backend is installed. */
+  * executable, on the PATH if it has no directory and as a path otherwise,
+  * and if the solver that vstrFlatZincArgs asks for by "--solver <tag>", if
+  * any, is among those that the driver lists with "--solvers"; a test
+  * checks it to skip a backend that is not installed. compute() looks only
+  * for the executable, since the driver reports a missing solver itself. */
 
  [[nodiscard]] bool backend_found( void ) const;
 

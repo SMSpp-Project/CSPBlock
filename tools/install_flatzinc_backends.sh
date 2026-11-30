@@ -13,7 +13,9 @@
 #                                                                             #
 #    It then prints the line that puts `minizinc` on the PATH and how the     #
 #    backends map to the strFlatZincSolver and vstrFlatZincArgs parameters.   #
-#    On macOS use `brew install minizinc`, which bundles the same backends.   #
+#    On macOS use `brew install --cask minizincide`, the bundle with the same #
+#    backends (the formula minizinc has no CP-SAT and no Chuffed), whose      #
+#    minizinc is in MiniZincIDE.app/Contents/Resources.                       #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #

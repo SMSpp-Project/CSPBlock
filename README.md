@@ -62,8 +62,9 @@ follows is about building the module yourself.
 - To solve a `CSPBlock` with `FlatZincCSPSolver`, a FlatZinc backend on the
   `PATH`: `tools/install_flatzinc_backends.sh` installs the MiniZinc bundle
   (the `minizinc` driver and the backends OR-Tools CP-SAT, Gecode and
-  Chuffed) under a prefix and with no root; on macOS, `brew install
-  minizinc`. The Gecode of the bundle is linked with its graphical
+  Chuffed) under a prefix and with no root; on macOS, `brew install --cask
+  minizincide`, whose `minizinc` is in `MiniZincIDE.app/Contents/Resources`
+  (the formula `minizinc` has no CP-SAT and no Chuffed). The Gecode of the bundle is linked with its graphical
   interface, and on a system with no graphics it needs the libraries of
   OpenGL, EGL and X11 (on Ubuntu, `libgl1 libegl1 libxkbcommon0
   libfontconfig1 libx11-6 libglib2.0-0 libdbus-1-3`).

@@ -17,6 +17,7 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -124,6 +125,75 @@ std::filesystem::path temp_file( std::string name )
    return( p );
   }
  return( {} );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// runs the executable \p exe with the arguments \p args, its standard
+/// output collected into \p out; returns 0 if the process ended by itself,
+/// 1 if it was terminated because it ran for \p maxtime seconds, and -1 if
+/// it could not be run
+
+int run( const std::filesystem::path & exe ,
+	 const std::vector< std::string > & args , double maxtime ,
+	 std::string & out )
+{
+ if( exe.empty() )
+  return( -1 );
+
+ // the standard output of the process goes to a temporary file
+ const auto ofile = temp_file( "fzncsp_out_XXXXXX" );
+ if( ofile.empty() )
+  return( -1 );
+
+ // the process in a group of its own, i.e., a process group or a job
+ // object, so that the time limit terminates the whole tree of processes
+ // it starts
+ bp::group grp;
+ bp::child backend;
+ try {
+  backend = bp::child( bp::exe = exe.string() , bp::args = args ,
+		       bp::std_out > ofile.string() , grp );
+  }
+ catch( ... ) {  // the process could not be started
+  std::error_code ec;
+  std::filesystem::remove( ofile , ec );
+  return( -1 );
+  }
+
+ const bool finite = maxtime < Inf< double >();
+ const auto start = std::chrono::steady_clock::now();
+ int terminated = 0;
+ for( ; ; ) {
+  std::error_code ec;
+  if( ( ! backend.running( ec ) ) || ec )  // ended by itself, or no more
+   break;                                  // to be waited for
+  if( finite ) {
+   const std::chrono::duration< double > el =
+    std::chrono::steady_clock::now() - start;
+   if( el.count() >= maxtime ) {  // the time limit is reached
+    grp.terminate( ec );
+    backend.wait( ec );
+    terminated = 1;
+    break;
+    }
+   }
+  std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+  }
+
+ // read the output of the process back
+ {
+  std::ifstream read( ofile );
+  std::ostringstream buf;
+  buf << read.rdbuf();
+  out = buf.str();
+  }
+ std::error_code ec;
+ std::filesystem::remove( ofile , ec );
+
+ if( ( ! terminated ) && ( backend.exit_code() == 127 ) )
+  return( -1 );  // the status of a command that could not be run
+
+ return( terminated );
  }
 
 }  // namespace
@@ -301,7 +371,7 @@ int FlatZincCSPSolver::compute( bool changedvars )
  f_value = Inf< double >();
  v_sol.clear();
 
- if( ! backend_found() ) {  // the backend is set but not found on the PATH
+ if( resolve( FlatZincSolver ).empty() ) {  // the backend is not found
   f_status = kError;
   unlock();
   return( f_status );
@@ -451,68 +521,10 @@ int FlatZincCSPSolver::run_backend( const std::string & fzn ,
  if( FlatZincSolver.empty() )
   return( -1 );
 
- const auto exe = resolve( FlatZincSolver );
- if( exe.empty() )
-  return( -1 );
-
  // the arguments: those of the backend, and the FlatZinc file last
  std::vector< std::string > args( FlatZincArgs );
  args.push_back( fzn );
-
- // the standard output of the backend goes to a temporary file
- const auto ofile = temp_file( "fzncsp_out_XXXXXX" );
- if( ofile.empty() )
-  return( -1 );
-
- // the backend in a group of its own, i.e., a process group or a job
- // object, so that the time limit terminates the whole tree of processes
- // it starts
- bp::group grp;
- bp::child backend;
- try {
-  backend = bp::child( bp::exe = exe.string() , bp::args = args ,
-		       bp::std_out > ofile.string() , grp );
-  }
- catch( ... ) {  // the backend could not be started
-  std::error_code ec;
-  std::filesystem::remove( ofile , ec );
-  return( -1 );
-  }
-
- const bool finite = MaxTime < Inf< double >();
- const auto start = std::chrono::steady_clock::now();
- int terminated = 0;
- for( ; ; ) {
-  std::error_code ec;
-  if( ( ! backend.running( ec ) ) || ec )  // ended by itself, or no more
-   break;                                  // to be waited for
-  if( finite ) {
-   const std::chrono::duration< double > el =
-    std::chrono::steady_clock::now() - start;
-   if( el.count() >= MaxTime ) {  // the time limit is reached
-    grp.terminate( ec );
-    backend.wait( ec );
-    terminated = 1;
-    break;
-    }
-   }
-  std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
-  }
-
- // read the output of the backend back
- {
-  std::ifstream read( ofile );
-  std::ostringstream buf;
-  buf << read.rdbuf();
-  out = buf.str();
-  }
- std::error_code ec;
- std::filesystem::remove( ofile , ec );
-
- if( ( ! terminated ) && ( backend.exit_code() == 127 ) )
-  return( -1 );  // the status of a command that could not be run
-
- return( terminated );
+ return( run( resolve( FlatZincSolver ) , args , MaxTime , out ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -617,8 +629,18 @@ void FlatZincCSPSolver::get_var_solution( Configuration * )
 
 bool FlatZincCSPSolver::backend_found( void ) const
 {
- return( ( ! FlatZincSolver.empty() ) &&
-         ( ! resolve( FlatZincSolver ).empty() ) );
+ const auto exe = resolve( FlatZincSolver );
+ if( exe.empty() )
+  return( false );
+
+ // the solver that "--solver" asks for must be one the driver lists
+ auto it = std::find( FlatZincArgs.begin() , FlatZincArgs.end() ,
+		      "--solver" );
+ if( ( it == FlatZincArgs.end() ) || ( ++it == FlatZincArgs.end() ) )
+  return( true );
+ std::string out;
+ return( ( run( exe , { "--solvers" } , 60 , out ) == 0 ) &&
+	 ( out.find( *it ) != std::string::npos ) );
  }
 
 /*--------------------------------------------------------------------------*/

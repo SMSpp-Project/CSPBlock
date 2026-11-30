@@ -917,7 +917,7 @@ static std::string queens4( void )
 /*--------------------------------------------------------------------------*/
 /// FlatZincCSPSolver on the 4 queens: the parameters of BSPar.txt bite, and
 /// a Modification makes it solve again; the parts that run the backend are
-/// left out if it is not installed
+/// left out if it, or the solver it is asked for, is not installed
 
 static void test_flatzinc_solver( void )
 {
@@ -947,6 +947,7 @@ static void test_flatzinc_solver( void )
  if( ! solver->backend_found() )
   std::cout << "FlatZincCSPSolver: the backend \""
 	    << solver->get_str_par( FlatZincCSPSolver::strFlatZincSolver )
+	    << "\" with the solver \"" << args[ 1 ]
 	    << "\" is not installed, the solve is left out" << std::endl;
  else {
   assert( solver->compute() == Solver::kOK );

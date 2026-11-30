@@ -65,3 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Windows), and the time limit terminates it with the processes it started;
   the unit test runs a stand-in for the backend that checks the output read,
   the exit status 127, a file that is not a program and the time limit
+
+- `FlatZincCSPSolver::backend_found()` is true only if the solver that
+  `vstrFlatZincArgs` asks for by `--solver` is among those that the driver
+  lists with `--solvers`, so that the unit test and the battery leave out a
+  backend that is not installed (e.g., CP-SAT where MiniZinc has none)
+  instead of failing; `compute()` still looks only for the executable
