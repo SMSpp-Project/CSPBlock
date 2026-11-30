@@ -82,9 +82,9 @@ std::filesystem::path resolve( const std::string & file )
  fs::path exe( file );
  if( ! exe.has_parent_path() )
   try { exe = bp::search_path( file ); }
-  catch( ... ) { return( {} ); }
+  catch( ... ) { return( std::filesystem::path() ); }
  if( exe.empty() )
-  return( {} );
+  return( std::filesystem::path() );
 
  std::error_code ec;
  const auto st = fs::status( exe , ec );
@@ -92,7 +92,7 @@ std::filesystem::path resolve( const std::string & file )
                 fs::perms::others_exec;
  if( ec || ( ! fs::is_regular_file( st ) ) ||
      ( ( st.permissions() & x ) == fs::perms::none ) )
-  return( {} );
+  return( std::filesystem::path() );
  return( exe );
  }
 
@@ -114,7 +114,7 @@ std::filesystem::path temp_file( std::string name )
  std::error_code ec;
  const auto dir = fs::temp_directory_path( ec );
  if( ec )
-  return( {} );
+  return( std::filesystem::path() );
  for( int tries = 0 ; tries < 100 ; ++tries ) {
   std::string n = name;
   for( auto & c : n )
@@ -124,7 +124,7 @@ std::filesystem::path temp_file( std::string name )
   if( ! fs::exists( p , ec ) && ! ec )
    return( p );
   }
- return( {} );
+ return( std::filesystem::path() );
  }
 
 /*--------------------------------------------------------------------------*/
