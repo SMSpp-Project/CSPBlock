@@ -10,9 +10,10 @@
 #                                                                            #
 ##############################################################################
 
-# module name, and the name of the battery
+# module name, the name of the battery, and the stand-in for the backend
 NAME = CSPBlock_unit_test
 BNAME = CSPBlock_battery_test
+FNAME = CSPBlock_fake_backend
 
 # basic directory
 DIR = .
@@ -31,11 +32,11 @@ SW_RELEASE = -O3 $(COMMON_SW) -DNDEBUG
 
 # default target - build in release mode
 default: SW = $(SW_RELEASE)
-default: $(DIR)/$(NAME) $(DIR)/$(BNAME)
+default: $(DIR)/$(NAME) $(DIR)/$(BNAME) $(DIR)/$(FNAME)
 
 # debug target - build in debug mode
 debug: SW = $(SW_DEBUG)
-debug: $(DIR)/$(NAME) $(DIR)/$(BNAME)
+debug: $(DIR)/$(NAME) $(DIR)/$(BNAME) $(DIR)/$(FNAME)
 
 # define & include the necessary modules- - - - - - - - - - - - - - - - - - -
 
@@ -61,6 +62,10 @@ $(DIR)/$(NAME): $(MOBJ) $(DIR)/test.o
 $(DIR)/$(BNAME): $(MOBJ) $(DIR)/battery.o
 	$(CC) -o $(DIR)/$(BNAME) $(DIR)/battery.o $(MOBJ) $(MLIB) $(SW)
 
+# the unit test finds it on the PATH, e.g., PATH=.:$PATH
+$(DIR)/$(FNAME): $(DIR)/fake_backend.cpp
+	$(CC) -o $(DIR)/$(FNAME) $(DIR)/fake_backend.cpp $(MINC) $(SW)
+
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
 # include directives
@@ -79,7 +84,7 @@ $(DIR)/battery.o: $(DIR)/battery.cpp $(MH)
 # clean target
 clean::
 	rm -f $(DIR)/*.o $(DIR)/*~
-	rm -f $(DIR)/$(NAME) $(DIR)/$(BNAME)
+	rm -f $(DIR)/$(NAME) $(DIR)/$(BNAME) $(DIR)/$(FNAME)
 
 # phony targets
 .PHONY: default debug clean

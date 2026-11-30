@@ -9,7 +9,8 @@
  * physical changes and what each Modification says it changes [see
  * Modification::changes()], the CSPBlockChange with its undo, the
  * abstract representation against the physical one, and FlatZincCSPSolver
- * on the 4 queens, with and without a search [see BSPar.txt].
+ * on the 4 queens, with and without a search [see BSPar.txt], and with the
+ * backends that check how its process is run [see BSPar-process.txt].
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -21,13 +22,16 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "BlockSolverConfig.h"
@@ -911,9 +915,9 @@ static std::string queens4( void )
  }
 
 /*--------------------------------------------------------------------------*/
-/// FlatZincCSPSolver on the 4 queens: the parameters of BSPar.txt bite, a
-/// Modification makes it solve again, and a missing backend gives kError;
-/// the parts that run the backend are left out if it is not installed
+/// FlatZincCSPSolver on the 4 queens: the parameters of BSPar.txt bite, and
+/// a Modification makes it solve again; the parts that run the backend are
+/// left out if it is not installed
 
 static void test_flatzinc_solver( void )
 {
@@ -978,21 +982,67 @@ static void test_flatzinc_solver( void )
  bsc->clear();
  bsc->apply( & b );
  delete cfg;
+ }
 
- // a backend that is not installed makes compute() return kError
- auto cfgm = Configuration::deserialize( "BSPar-missing.txt" );
- auto bscm = dynamic_cast< BlockSolverConfig * >( cfgm );
- assert( bscm );
- bscm->apply( & b );
- auto solverm = dynamic_cast< FlatZincCSPSolver * >(
-				       b.get_registered_solvers().front() );
- assert( solverm );
- assert( solverm->get_str_par( FlatZincCSPSolver::strFlatZincSolver ) ==
+/*--------------------------------------------------------------------------*/
+/// FlatZincCSPSolver on the 4 queens with the backends of BSPar-process.txt,
+/// i.e., how its process is run: a backend that is not installed or is not
+/// a program and one that ends with 127 give kError, the standard output is
+/// read and the standard error is not, and the time limit terminates the
+/// backend and the process it starts; fake_backend is found on the PATH
+/// that ctest gives, and the parts that run it are left out if it is not
+
+static void test_backend_process( void )
+{
+ CSPBlock b;
+ std::istringstream in( queens4() );
+ b.load( in );
+
+ auto cfg = Configuration::deserialize( "BSPar-process.txt" );
+ auto bsc = dynamic_cast< BlockSolverConfig * >( cfg );
+ assert( bsc );
+ bsc->apply( & b );
+ const auto & solvers = b.get_registered_solvers();
+ assert( solvers.size() == 5 );
+ std::vector< FlatZincCSPSolver * > s;
+ for( auto solver : solvers ) {
+  s.push_back( dynamic_cast< FlatZincCSPSolver * >( solver ) );
+  assert( s.back() );
+  }
+
+ assert( s[ 0 ]->get_str_par( FlatZincCSPSolver::strFlatZincSolver ) ==
 	 "fzn-no-such-backend" );
- assert( solverm->compute() == Solver::kError );
- bscm->clear();
- bscm->apply( & b );
- delete cfgm;
+ assert( ! s[ 0 ]->backend_found() );
+ assert( s[ 0 ]->compute() == Solver::kError );
+ assert( s[ 1 ]->compute() == Solver::kError );
+
+ if( ! s[ 2 ]->backend_found() )
+  std::cout << "FlatZincCSPSolver: \""
+	    << s[ 2 ]->get_str_par( FlatZincCSPSolver::strFlatZincSolver )
+	    << "\" is not on the PATH, its runs are left out" << std::endl;
+ else {
+  assert( s[ 2 ]->compute() == Solver::kOK );
+  assert( s[ 2 ]->get_solution() ==
+	  std::vector< int >( { 2 , 4 , 1 , 3 } ) );
+
+  assert( s[ 3 ]->compute() == Solver::kError );
+
+  const std::filesystem::path alive( "fake-backend-alive" );
+  std::filesystem::remove( alive );
+  assert( s[ 4 ]->get_dbl_par( Solver::dblMaxTime ) == 1 );
+  const auto start = std::chrono::steady_clock::now();
+  assert( s[ 4 ]->compute() == Solver::kStopTime );
+  assert( std::chrono::steady_clock::now() - start <
+	  std::chrono::seconds( 30 ) );
+  assert( ! s[ 4 ]->has_var_solution() );
+  // the process the backend started would write the file after 3 seconds
+  std::this_thread::sleep_for( std::chrono::seconds( 4 ) );
+  assert( ! std::filesystem::exists( alive ) );
+  }
+
+ bsc->clear();
+ bsc->apply( & b );
+ delete cfg;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1009,6 +1059,7 @@ int main( void )
  test_changes();
  test_abstract();
  test_flatzinc_solver();
+ test_backend_process();
 
  std::cout << "CSPBlock: all tests passed" << std::endl;
  return( 0 );

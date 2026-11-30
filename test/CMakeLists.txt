@@ -27,6 +27,15 @@ add_test(NAME ${modName}_unit_test
          COMMAND ${modName}_unit_test
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
+# the stand-in for the backend of FlatZincCSPSolver, which the unit test
+# finds on the PATH [see fake_backend.cpp and BSPar-process.txt]
+add_executable(${modName}_fake_backend fake_backend.cpp)
+target_link_libraries(${modName}_fake_backend PRIVATE Boost::boost)
+target_compile_features(${modName}_fake_backend PRIVATE cxx_std_20)
+add_dependencies(${modName}_unit_test ${modName}_fake_backend)
+set_tests_properties(${modName}_unit_test PROPERTIES ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:${modName}_fake_backend>")
+
 # The label lets the module CI select exactly the tests exercising this
 # module with `ctest -L <module>` (see tests/cmake/TestLabels.cmake in the
 # umbrella for the system-tests counterpart).
@@ -59,7 +68,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS batch)
 
 # the tests write their netCDF files in the build directory, where the
 # BlockSolverConfig and the ComputeConfig they read are copied
-foreach (cfg BSPar.txt BSPar-missing.txt FlatZincCfg.txt)
+foreach (cfg BSPar.txt BSPar-process.txt FlatZincCfg.txt)
     configure_file(${cfg} ${CMAKE_CURRENT_BINARY_DIR}/${cfg} COPYONLY)
 endforeach ()
 

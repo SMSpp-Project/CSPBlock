@@ -52,6 +52,10 @@ if (NOT hasParent)
     find_package(SMS++ REQUIRED)
 endif ()
 
+# FlatZincCSPSolver runs its backend by Boost.Process, header-only on the
+# std::filesystem from Boost 1.80 [see src/FlatZincCSPSolver.cpp]
+find_package(Boost 1.80 REQUIRED)
+
 # ----- Configuration header ------------------------------------------------ #
 # This will generate a *Config.h header in the build directory.
 configure_file(cmake/${modName}Config.h.in ${modName}Config.h)

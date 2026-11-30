@@ -20,19 +20,35 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <sstream>
 #include <thread>
 
 #include <cctype>
-#include <cerrno>
-#include <csignal>
-#include <cstdlib>
+#include <cstdint>
 #include <cstring>
 
-#include <fcntl.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-#include <unistd.h>
+// Boost.Process 1, header-only on the std::filesystem: up to Boost 1.85 at
+// the top of boost/process, from Boost 1.86 in its v1 directory, the only
+// place from Boost 1.88 on
+#define BOOST_PROCESS_USE_STD_FS
+#if __has_include( <boost/process/v1/child.hpp> )
+ #include <boost/process/v1/args.hpp>
+ #include <boost/process/v1/child.hpp>
+ #include <boost/process/v1/exe.hpp>
+ #include <boost/process/v1/group.hpp>
+ #include <boost/process/v1/io.hpp>
+ #include <boost/process/v1/search_path.hpp>
+ namespace bp = boost::process::v1;
+#else
+ #include <boost/process/args.hpp>
+ #include <boost/process/child.hpp>
+ #include <boost/process/exe.hpp>
+ #include <boost/process/group.hpp>
+ #include <boost/process/io.hpp>
+ #include <boost/process/search_path.hpp>
+ namespace bp = boost::process;
+#endif
 
 #include "FlatZincCSPSolver.h"
 
@@ -56,36 +72,58 @@ SMSpp_insert_in_factory_cpp_0( FlatZincCSPSolver );
 
 namespace {
 
-/// true if \p file is found and executable, on the PATH if it has no slash
+/// the path of the executable \p file, looked for on the PATH if it has no
+/// directory, empty if it is not found or not executable
 
-bool executable( const std::string & file )
+std::filesystem::path resolve( const std::string & file )
 {
- if( file.find( '/' ) != std::string::npos )
-  return( access( file.c_str() , X_OK ) == 0 );
+ namespace fs = std::filesystem;
+ fs::path exe( file );
+ if( ! exe.has_parent_path() )
+  try { exe = bp::search_path( file ); }
+  catch( ... ) { return( {} ); }
+ if( exe.empty() )
+  return( {} );
 
- const char * path = std::getenv( "PATH" );
- if( ! path )
-  return( false );
- std::istringstream in( path );
- std::string dir;
- while( std::getline( in , dir , ':' ) ) {
-  if( dir.empty() )
-   dir = ".";
-  if( access( ( dir + "/" + file ).c_str() , X_OK ) == 0 )
-   return( true );
-  }
- return( false );
+ std::error_code ec;
+ const auto st = fs::status( exe , ec );
+ const auto x = fs::perms::owner_exec | fs::perms::group_exec |
+                fs::perms::others_exec;
+ if( ec || ( ! fs::is_regular_file( st ) ) ||
+     ( ( st.permissions() & x ) == fs::perms::none ) )
+  return( {} );
+ return( exe );
  }
 
 /*--------------------------------------------------------------------------*/
-/// the template of a temporary file \p name in the temporary directory of
-/// the system, empty if there is none
+/// a path in the temporary directory of the system where there is no file,
+/// i.e., \p name with each X replaced by a random letter or digit, empty if
+/// there is no such directory
 
-std::string temp_template( const char * name )
+std::filesystem::path temp_file( std::string name )
 {
+ namespace fs = std::filesystem;
+ static const char chars[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+ static thread_local std::mt19937_64 gen( [] {
+  const auto t = std::chrono::steady_clock::now().time_since_epoch();
+  return( std::random_device{}() ^ std::uint64_t( t.count() ) );
+  }() );
+ std::uniform_int_distribution< std::size_t > pick( 0 , sizeof( chars ) - 2 );
+
  std::error_code ec;
- const auto dir = std::filesystem::temp_directory_path( ec );
- return( ec ? std::string() : ( dir / name ).string() );
+ const auto dir = fs::temp_directory_path( ec );
+ if( ec )
+  return( {} );
+ for( int tries = 0 ; tries < 100 ; ++tries ) {
+  std::string n = name;
+  for( auto & c : n )
+   if( c == 'X' )
+    c = chars[ pick( gen ) ];
+  const auto p = dir / n;
+  if( ! fs::exists( p , ec ) && ! ec )
+   return( p );
+  }
+ return( {} );
  }
 
 }  // namespace
@@ -270,29 +308,31 @@ int FlatZincCSPSolver::compute( bool changedvars )
   }
 
  // write the model of the CSPBlock to a temporary file
- std::string tmpl = temp_template( "fzncsp_XXXXXX.mzn" );
- const int fd = tmpl.empty() ? -1 : mkstemps( tmpl.data() , 4 );
- if( fd < 0 ) {
+ const auto fzn = temp_file( "fzncsp_XXXXXX.mzn" );
+ if( fzn.empty() ) {
   f_status = kError;
   unlock();
   return( f_status );
   }
  const std::string model = flatzinc();
- const bool written =
-  write( fd , model.data() , model.size() ) == ssize_t( model.size() );
- close( fd );
- const std::string fzn = tmpl;
+ bool written;
+ {
+  std::ofstream f( fzn , std::ios::binary );
+  written = f.write( model.data() , std::streamsize( model.size() ) ) &&
+            f.flush();
+  }
 
+ std::error_code ec;
  if( ! written ) {
-  unlink( fzn.c_str() );
+  std::filesystem::remove( fzn , ec );
   f_status = kError;
   unlock();
   return( f_status );
   }
 
  std::string out;
- const int rc = run_backend( fzn , out );
- unlink( fzn.c_str() );
+ const int rc = run_backend( fzn.string() , out );
+ std::filesystem::remove( fzn , ec );
 
  if( rc < 0 ) {  // the backend could not be run
   f_status = kError;
@@ -411,61 +451,47 @@ int FlatZincCSPSolver::run_backend( const std::string & fzn ,
  if( FlatZincSolver.empty() )
   return( -1 );
 
- // the command: the executable, its arguments, and the FlatZinc file last
- std::vector< std::string > args;
- args.reserve( FlatZincArgs.size() + 2 );
- args.push_back( FlatZincSolver );
- for( const auto & a : FlatZincArgs )
-  args.push_back( a );
+ const auto exe = resolve( FlatZincSolver );
+ if( exe.empty() )
+  return( -1 );
+
+ // the arguments: those of the backend, and the FlatZinc file last
+ std::vector< std::string > args( FlatZincArgs );
  args.push_back( fzn );
 
- std::vector< char * > argv;
- argv.reserve( args.size() + 1 );
- for( auto & a : args )
-  argv.push_back( const_cast< char * >( a.c_str() ) );
- argv.push_back( nullptr );
-
  // the standard output of the backend goes to a temporary file
- std::string otmpl = temp_template( "fzncsp_out_XXXXXX" );
- const int ofd = otmpl.empty() ? -1 : mkstemp( otmpl.data() );
- if( ofd < 0 )
+ const auto ofile = temp_file( "fzncsp_out_XXXXXX" );
+ if( ofile.empty() )
   return( -1 );
 
- const pid_t pid = fork();
- if( pid < 0 ) {
-  close( ofd );
-  unlink( otmpl.c_str() );
+ // the backend in a group of its own, i.e., a process group or a job
+ // object, so that the time limit terminates the whole tree of processes
+ // it starts
+ bp::group grp;
+ bp::child backend;
+ try {
+  backend = bp::child( bp::exe = exe.string() , bp::args = args ,
+		       bp::std_out > ofile.string() , grp );
+  }
+ catch( ... ) {  // the backend could not be started
+  std::error_code ec;
+  std::filesystem::remove( ofile , ec );
   return( -1 );
   }
-
- if( pid == 0 ) {  // the child runs the backend
-  dup2( ofd , STDOUT_FILENO );
-  close( ofd );
-  setpgid( 0 , 0 );  // own process group, to terminate the whole tree
-  execvp( argv[ 0 ] , argv.data() );
-  _exit( 127 );  // execvp failed
-  }
-
- setpgid( pid , pid );  // also here, whichever call wins the race
 
  const bool finite = MaxTime < Inf< double >();
  const auto start = std::chrono::steady_clock::now();
- int wstatus = 0;
  int terminated = 0;
  for( ; ; ) {
-  const pid_t r = waitpid( pid , & wstatus , WNOHANG );
-  if( r == pid )  // the backend ended by itself
-   break;
-  if( ( r < 0 ) && ( errno != EINTR ) )  // waitpid failed
-   break;
+  std::error_code ec;
+  if( ( ! backend.running( ec ) ) || ec )  // ended by itself, or no more
+   break;                                  // to be waited for
   if( finite ) {
    const std::chrono::duration< double > el =
     std::chrono::steady_clock::now() - start;
    if( el.count() >= MaxTime ) {  // the time limit is reached
-    kill( - pid , SIGTERM );
-    std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
-    kill( - pid , SIGKILL );
-    waitpid( pid , & wstatus , 0 );
+    grp.terminate( ec );
+    backend.wait( ec );
     terminated = 1;
     break;
     }
@@ -474,17 +500,17 @@ int FlatZincCSPSolver::run_backend( const std::string & fzn ,
   }
 
  // read the output of the backend back
- lseek( ofd , 0 , SEEK_SET );
- std::ifstream read( otmpl );
- std::ostringstream buf;
- buf << read.rdbuf();
- out = buf.str();
- close( ofd );
- unlink( otmpl.c_str() );
+ {
+  std::ifstream read( ofile );
+  std::ostringstream buf;
+  buf << read.rdbuf();
+  out = buf.str();
+  }
+ std::error_code ec;
+ std::filesystem::remove( ofile , ec );
 
- if( ( ! terminated ) && WIFEXITED( wstatus ) &&
-     ( WEXITSTATUS( wstatus ) == 127 ) )
-  return( -1 );  // execvp failed in the child
+ if( ( ! terminated ) && ( backend.exit_code() == 127 ) )
+  return( -1 );  // the status of a command that could not be run
 
  return( terminated );
  }
@@ -591,7 +617,8 @@ void FlatZincCSPSolver::get_var_solution( Configuration * )
 
 bool FlatZincCSPSolver::backend_found( void ) const
 {
- return( ( ! FlatZincSolver.empty() ) && executable( FlatZincSolver ) );
+ return( ( ! FlatZincSolver.empty() ) &&
+         ( ! resolve( FlatZincSolver ).empty() ) );
  }
 
 /*--------------------------------------------------------------------------*/

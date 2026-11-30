@@ -79,13 +79,14 @@ namespace SMSpp_di_unipi_it
  * kLowPrecision if a solution is found but the backend could not prove it
  * optimal (a soft constraint, or costs that are not a linear objective in
  * one variable [see CSPBlock::print()]), kStopTime if the time limit
- * dblMaxTime is reached first (the process is then terminated), kInfeasible
- * if the backend reports =====UNSATISFIABLE===== and all the constraints are
- * hard, and kError if it fails for any other reason or cannot be run. After
- * kOK, kLowPrecision and kStopTime get_solution() is the assignment found,
- * if any, one value per variable, which is_feasible() of the CSPBlock checks
- * and get_objective_value() evaluates; get_ub() is that value and get_lb()
- * is it too after kOK, -INF otherwise.
+ * dblMaxTime is reached first (the process is then terminated, with those
+ * it started), kInfeasible if the backend reports =====UNSATISFIABLE=====
+ * and all the constraints are hard, and kError if it fails for any other
+ * reason or cannot be run. After kOK, kLowPrecision and kStopTime
+ * get_solution() is the assignment found, if any, one value per variable,
+ * which is_feasible() of the CSPBlock checks and get_objective_value()
+ * evaluates; get_ub() is that value and get_lb() is it too after kOK, -INF
+ * otherwise.
  *
  * The solution is read through get_solution(), one value per variable, as
  * CSPBlock::is_feasible( std::span ) takes it; get_var_solution() also
@@ -297,8 +298,8 @@ class FlatZincCSPSolver : public Solver
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// true if the backend of strFlatZincSolver is found on the PATH
  /** Returns true if strFlatZincSolver is not empty and is found and
-  * executable, on the PATH if it has no slash and as a path otherwise; a
-  * test checks it to skip when no backend is installed. */
+  * executable, on the PATH if it has no directory and as a path otherwise;
+  * a test checks it to skip when no backend is installed. */
 
  [[nodiscard]] bool backend_found( void ) const;
 

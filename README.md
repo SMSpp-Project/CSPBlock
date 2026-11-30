@@ -55,6 +55,10 @@ follows is about building the module yourself.
 - The [SMS++ core library](https://gitlab.com/smspp/smspp) and its
   requirements.
 
+- Boost 1.80 or later, whose Process library (header-only, as the rest of
+  Boost that SMS++ uses) runs the backend of `FlatZincCSPSolver` on every
+  system; with vcpkg it is the port `boost-process`.
+
 - To solve a `CSPBlock` with `FlatZincCSPSolver`, a FlatZinc backend on the
   `PATH`: `tools/install_flatzinc_backends.sh` installs the MiniZinc bundle
   (the `minizinc` driver and the backends OR-Tools CP-SAT, Gecode and

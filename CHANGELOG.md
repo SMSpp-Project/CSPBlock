@@ -55,3 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - the makefiles give the shared library of the module by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
   `lib/makefile-shared` of SMS++]
+
+### Fixed
+
+- `FlatZincCSPSolver` runs its backend by Boost.Process instead of
+  `fork()`, `execvp()` and `waitpid()`, and writes its temporary files by
+  the standard library, so that the module builds with MSVC: the backend is
+  started in a group of its own (a process group, or a job object on
+  Windows), and the time limit terminates it with the processes it started;
+  the unit test runs a stand-in for the backend that checks the output read,
+  the exit status 127, a file that is not a program and the time limit
