@@ -2,9 +2,12 @@
 
 [![Pipeline](https://gitlab.com/smspp/cspblock/badges/develop/pipeline.svg)](https://gitlab.com/smspp/cspblock/-/pipelines?ref=develop)
 [![Release](https://gitlab.com/smspp/cspblock/-/badges/release.svg)](https://gitlab.com/smspp/cspblock/-/releases)
-[![Documentation](https://img.shields.io/badge/docs-Doxygen-blue)](https://smspp.gitlab.io/smspp-project/)
+[![Doxygen](https://img.shields.io/badge/docs-Doxygen-blue)](https://smspp.gitlab.io/smspp-project/)
+[![Sphinx](https://img.shields.io/badge/docs-Sphinx-blue)](https://smspp.gitlab.io/smspp-project/sphinx/api/CSPBlock/index.html)
+[![Manual](https://img.shields.io/badge/docs-Manual-blue)](https://smspp.gitlab.io/smspp-project/manual/)
 [![C++ Standard](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
 [![License: LGPL v3](https://img.shields.io/badge/License-LGPL_v3-blue.svg)](https://www.gnu.org/licenses/lgpl-3.0)
+[![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey)](https://github.com/SMSpp-Project/smspp-project/actions/workflows/platforms.yml)
 
 `CSPBlock` is a SMS++ :Block for the constraint satisfaction problems of
 constraint programming (CP), i.e., finding values of a set of variables, each
