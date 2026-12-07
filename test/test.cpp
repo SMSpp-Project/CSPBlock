@@ -36,6 +36,7 @@
 #include <vector>
 
 #include "BlockSolverConfig.h"
+#include "ColVariableSolution.h"
 #include "CSPBlock.h"
 #include "FakeSolver.h"
 #include "FlatZincCSPSolver.h"
@@ -1248,9 +1249,17 @@ static void test_table_solver( void )
  assert( ( t.compute() == Solver::kOK ) && ( t.get_ub() == 4.5 ) &&
 	 ( t.get_solution() == v_int{ 3 , 3 , 3 } ) );
 
- // the abstract representation gets the solution
+ // the abstract representation gets the solution, which a Solution of the
+ // CSPBlock reads and writes back
  b.generate_abstract_variables();
  t.get_var_solution();
+ assert( b.var( 0 ).get_value() == 3 );
+ std::unique_ptr< Solution > sol( b.get_Solution( nullptr , false ) );
+ assert( sol );
+ b.set_abstract_solution( v_int{ 1 , 1 , 2 } );
+ assert( b.var( 0 ).get_value() == 1 );
+ sol->write( & b );
+ assert( ( b.var( 0 ).get_value() == 3 ) && ( b.var( 2 ).get_value() == 3 ) );
 
  // no word fits once s can only take the second, which a - b <= 0 rules out
  b.chg_domains( Block::Subset{ 0 } , { { 2 } } );
@@ -1264,18 +1273,19 @@ static void test_table_solver( void )
  r.load( { let , let } , { CSPBlock::kExtension , CSPBlock::kLinear } ,
 	 { { 0 , 1 , 1 } , { 0 , 1 } } ,
 	 { { 1 , 2 , 3 , 2 , 3 , 3 } , { 1 , 1 , CSPBlock::kLE , 6 } } );
- TableCSPSolver tr;
- r.register_Solver( & tr );
- assert( ( tr.compute() == Solver::kOK ) &&
-	 ( tr.get_solution() == v_int{ 2 , 3 } ) );
- r.unregister_Solver( & tr , false );
+ auto tr = static_cast< TableCSPSolver * >(
+				 Solver::new_Solver( "TableCSPSolver" ) );
+ r.register_Solver( tr );
+ assert( ( tr->compute() == Solver::kOK ) &&
+	 ( tr->get_solution() == v_int{ 2 , 3 } ) );
+ r.unregister_Solver( tr , true );
  CSPBlock e;
  e.load( { let , let } , { CSPBlock::kLinear } , { { 0 , 1 } } ,
 	 { { 1 , 1 , CSPBlock::kLE , 6 } } );
- TableCSPSolver te;
- e.register_Solver( & te );
- assert( te.compute() == Solver::kError );
- e.unregister_Solver( & te , false );
+ auto te = Solver::new_Solver( "TableCSPSolver" );
+ e.register_Solver( te );
+ assert( te->compute() == Solver::kError );
+ e.unregister_Solver( te , true );
  }
 
 /*--------------------------------------------------------------------------*/

@@ -138,8 +138,8 @@ namespace SMSpp_di_unipi_it
  * \f$\sum_{s \in v} y_s = 1\f$ and \f$x_v = \sum_{s \in v} d_s y_s\f$,
  * and the Objective \f$\min \sum_s c_s y_s\f$; otherwise the CSPBlock has
  * no abstract Objective. A change of the coefficients of the Objective, such
- * as the one of a LagBFunction writing there its Lagrangian term, is a
- * change of the costs of the values, which the CSPBlock brings into its
+ * as a Lagrangian term written there, is a change of the costs of the
+ * values, which the CSPBlock brings into its
  * physical representation [see add_Modification()].
  *
  * The variables may be dealt out to groups [see set_variable_groups()],
@@ -386,10 +386,9 @@ class CSPBlock : public Block
   * sub-Block. The father has no Variable and an Objective with no terms.
   *
   * Since a sub-Block is chosen by the scope order in a tie, the order is a
-  * way to say which group a constraint belongs to: e.g., in a crossword
-  * whose slots are the groups, each holding its word variable and the cells
-  * it owns, the table of a slot lists its word variable first, and goes to
-  * that slot even if none of its cells is owned by it.
+  * way to say which group a constraint belongs to: a table whose first
+  * variable is in a group goes to that group whenever no other group has
+  * more variables of its scope.
   *
   * The structure can be changed as long as the abstract representation has
   * not been generated, the sub-Block being thrown away and built anew; after
@@ -514,8 +513,7 @@ class CSPBlock : public Block
   * the sub-Block, a copy taking the value of its original. Nothing is done
   * if the abstract Variable have not been generated; an exception is thrown
   * if \p a does not have one value per variable. This is what a Solver
-  * that reads the physical representation calls to give its solution [see
-  * FlatZincCSPSolver::get_var_solution()]. */
+  * that reads the physical representation calls to give its solution. */
 
  void set_abstract_solution( std::span< const int > a );
 
@@ -738,6 +736,16 @@ class CSPBlock : public Block
 
  [[nodiscard]] double get_objective_value( std::span< const int > a ) const;
 
+/*------------------------ Methods for the Solution ------------------------*/
+ /// returns a ColVariableSolution of the CSPBlock
+ /** Returns a ColVariableSolution [see ColVariableSolution.h] of the
+  * CSPBlock, which has read() the current values of the ColVariable of its
+  * abstract representation, those of its sub-Block included, unless \p
+  * emptys is true. */
+
+ Solution * get_Solution( Configuration * solc = nullptr ,
+			  bool emptys = true ) override;
+
 /*-------------------------- Methods for printing --------------------------*/
  /// prints the CSPBlock on an ostream with the given verbosity
  /** Prints the CSPBlock: the number of variables and of constraints, and,
@@ -809,8 +817,8 @@ class CSPBlock : public Block
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// brings a change of the Objective into the costs of the values
  /** Extends Block::add_Modification(): a change of the coefficients of the
-  * abstract Objective [see generate_objective()], e.g., the Lagrangian term
-  * a LagBFunction writes there, is brought into the costs of the values of
+  * abstract Objective [see generate_objective()], e.g., a Lagrangian term
+  * written there, is brought into the costs of the values of
   * the physical representation, as chg_costs() with an eDryRun issueAMod
   * would do, the Solver attached to the CSPBlock being told of it by the
   * CSPBlockMod of eChgCost type; then the Modification goes on as usual. */

@@ -29,6 +29,7 @@
 #include <sstream>
 
 #include "C05Function.h"
+#include "ColVariableSolution.h"
 #include "CSPBlock.h"
 
 /*--------------------------------------------------------------------------*/
@@ -2125,6 +2126,18 @@ bool CSPBlock::is_feasible( bool useabstract , Configuration * fsbc )
  }
 
 /*--------------------------------------------------------------------------*/
+/*------------------------ Methods for the Solution ------------------------*/
+/*--------------------------------------------------------------------------*/
+
+Solution * CSPBlock::get_Solution( Configuration * , bool emptys )
+{
+ auto sol = new ColVariableSolution();
+ if( ! emptys )
+  sol->read( this );
+ return( sol );
+ }
+
+/*--------------------------------------------------------------------------*/
 /*------------------------- Methods for serializing ------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -2464,8 +2477,8 @@ void CSPBlock::add_values( Subset && nms , v_v_int && values ,
 
 void CSPBlock::add_Modification( sp_Mod mod , ChnlName chnl )
 {
- // a change of the coefficients of the Objective, e.g., the Lagrangian term
- // a LagBFunction writes there, is a change of the costs of the values,
+ // a change of the coefficients of the Objective, e.g., a Lagrangian term
+ // written there, is a change of the costs of the values,
  // which the physical representation follows
  if( ( AR & HasObj ) && ( f_structure == kNoStructure ) &&
      ( ! v_y.empty() ) ) {

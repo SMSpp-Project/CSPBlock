@@ -50,9 +50,9 @@ namespace SMSpp_di_unipi_it
 /// a Solver of a CSPBlock going through the tuples of one of its tables
 /** The TableCSPSolver solves a CSPBlock one of whose active hard positive
  * tables (kExtension) has all the variables in its scope, e.g., a
- * sub-CSPBlock of a slot of a crossword [see CSPBlock::set_structure()],
- * whose table ties the index of the word to its cells: every solution is
- * then a tuple of that table, and the TableCSPSolver goes through them all,
+ * sub-CSPBlock of a structure [see CSPBlock::set_structure()] whose only
+ * constraint is a table over its variables: every solution is then a
+ * tuple of that table, and the TableCSPSolver goes through them all,
  * the table with the fewest tuples if there are more. A tuple that gives
  * two values to a variable repeated in the scope is skipped; for each of the
  * others, the assignment is checked against the current domains and the
@@ -61,10 +61,9 @@ namespace SMSpp_di_unipi_it
  * CSPBlock::get_objective_value()], the costs of the values and the weights
  * of the violated soft constraints included, is the solution. The
  * TableCSPSolver is thus exact, with soft constraints too, and its time is
- * the number of tuples times the time to check one; it runs no process, so
- * that it is what a decomposition calls many times, each sub-Block being
- * small, where FlatZincCSPSolver would pay the start of the backend at each
- * call.
+ * the number of tuples times the time to check one, with no process to
+ * start, which suits a decomposition that solves many small sub-Block many
+ * times.
  *
  * compute() returns kOK with the solution, kInfeasible if no tuple is
  * feasible, and kError if no table covers the variables; after kOK

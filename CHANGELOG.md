@@ -61,6 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decomposition; the costs of the father go to the sub-Block, while the
   other changes of a `CSPBlock` with a structure throw exception
 
+- `get_Solution()` of `CSPBlock`, a `ColVariableSolution` of the ColVariable
+  of its abstract representation, which a `LagBFunction` asks the
+  sub-`CSPBlock` for
+
 - `TableCSPSolver`, the exact Solver of a `CSPBlock` one of whose tables
   covers all its variables, which goes through the tuples of that table and
   keeps the feasible one of least objective value, soft constraints and
