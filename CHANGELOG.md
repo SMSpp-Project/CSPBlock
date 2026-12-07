@@ -52,6 +52,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `tools/install_flatzinc_backends.sh` follows the contract of the
+  installers of the modules of SMS++: it accepts `--prefix`, `--version`,
+  `--jobs`, `--system`, `--env-file` and `--backend`, keeps the version in
+  `.smspp-version` and sets the old installation aside until the new one is
+  in place, installs with `--system` the libraries of the graphical
+  interface of Gecode, takes on macOS the cask `minizincide` (which the
+  umbrella did before), and exits with 3 where there is no bundle; the
+  new `tools/install_flatzinc_backends.ps1` installs the bundle on Windows,
+  in place of the code of `INSTALL.ps1` of the umbrella, and the CI uses
+  `--system`
 - the makefiles give the shared library of the module by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
   `lib/makefile-shared` of SMS++]
