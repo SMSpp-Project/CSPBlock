@@ -32,7 +32,9 @@ values. Out of the groups of the variables, `set_structure()` builds one
 sub-`CSPBlock` per group, with copies of the variables a constraint shares
 with another group, and the rows that tie the copies to their originals in
 the father, which a `LagrangianDualSolver` dualizes into a Lagrangian
-decomposition.
+decomposition. The tool `smspp_cwgen` writes random crosswords with a planted
+fill whose groups are the slots, on which the battery `batch-structure` of
+`tests/CSPBlock` compares that decomposition with the optimum.
 
 A `CSPBlock` is read from a subset of FlatZinc, the language into which
 MiniZinc flattens a model for a solver (the documentation of `load()` lists

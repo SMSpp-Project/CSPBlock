@@ -61,6 +61,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decomposition; the costs of the father go to the sub-Block, while the
   other changes of a `CSPBlock` with a structure throw exception
 
+- `smspp_cwgen` (`tools/cwgen.cpp`), a generator of random crosswords with
+  a planted fill, written as FlatZinc or netCDF, a table per slot from its
+  index to its cells and the slots as the groups of the variables, which
+  the battery `batch-structure` of `tests/CSPBlock` solves by the
+  Lagrangian decomposition over the crossings
+
 - the search of a `CSPBlock`, i.e., the annotations of the solve item of
   FlatZinc (e.g., `int_search`) over its variables, read by `load()`,
   written back by `print()` and kept in netCDF as the attribute `Search`,
