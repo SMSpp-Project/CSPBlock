@@ -26,6 +26,7 @@
 #include <thread>
 
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 
@@ -498,9 +499,68 @@ std::string FlatZincCSPSolver::flatzinc( void ) const
     }
   if( ( line.rfind( "var " , 0 ) == 0 ) && ( line.back() == ';' ) )
    line.insert( line.size() - 1 , " :: output_var" );
+
+  // costs that are not those of "minimize x<v>" are minimized here: the
+  // position of the value of x<i> in its universe picks its cost, an
+  // integer [see cost_scale()]
+  static const std::string satisfy = "satisfy;";
+  if( ( line.rfind( "solve " , 0 ) == 0 ) && f_csp->has_costs() &&
+      ( line.size() >= satisfy.size() ) &&
+      ( line.compare( line.size() - satisfy.size() , satisfy.size() ,
+		      satisfy ) == 0 ) ) {
+   const double scale = cost_scale();
+   const auto & u = f_csp->get_universes();
+   const auto & c = f_csp->get_costs();
+   std::ostringstream terms;
+   for( std::size_t i = 0 ; i < f_csp->get_number_variables() ; ++i ) {
+    const auto first = u.starts()[ i ] , last = u.starts()[ i + 1 ];
+    if( std::all_of( c.begin() + first , c.begin() + last ,
+		     []( double x ) { return( x == 0 ); } ) )
+     continue;
+    const auto k = last - first;
+    out << "array[1.." << k << "] of int: csp_u" << i << " = [";
+    for( auto sl = first ; sl < last ; ++sl )
+     out << ( sl > first ? "," : "" ) << u.values()[ sl ];
+    out << "];\narray[1.." << k << "] of int: csp_c" << i << " = [";
+    for( auto sl = first ; sl < last ; ++sl )
+     out << ( sl > first ? "," : "" ) << std::llround( c[ sl ] * scale );
+    out << "];\nvar 1.." << k << ": csp_p" << i << ";\n"
+	<< "constraint x" << i << " = csp_u" << i << "[csp_p" << i << "];\n";
+    terms << " + csp_c" << i << "[csp_p" << i << "]";
+    }
+   out << "var int: csp_obj = 0" << terms.str() << ";\n";
+   line.replace( line.size() - satisfy.size() , satisfy.size() ,
+		 "minimize csp_obj;" );
+   }
   out << line << "\n";
   }
  return( out.str() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double FlatZincCSPSolver::cost_scale( void ) const
+{
+ // the sum over the variables of the largest absolute cost, which bounds
+ // the objective; integer costs are kept as they are if it fits in 30 bits,
+ // the width of the integers of every backend, otherwise they are scaled to
+ // fit, and to 6 decimal digits at most
+ static constexpr double limit = 1073741824.0;  // 2^30
+ const auto & u = f_csp->get_universes();
+ const auto & c = f_csp->get_costs();
+ double sum = 0;
+ bool integral = true;
+ for( std::size_t i = 0 ; i < f_csp->get_number_variables() ; ++i ) {
+  double mx = 0;
+  for( auto sl = u.starts()[ i ] ; sl < u.starts()[ i + 1 ] ; ++sl ) {
+   mx = std::max( mx , std::abs( c[ sl ] ) );
+   integral = integral && ( c[ sl ] == std::round( c[ sl ] ) );
+   }
+  sum += mx;
+  }
+ if( integral && ( sum <= limit ) )
+  return( 1 );
+ return( sum > 0 ? std::min( 1e6 , limit / sum ) : 1 );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -590,6 +650,25 @@ int FlatZincCSPSolver::parse_output( const std::string & out )
   f_value = Inf< double >();
   return( kError );
   }
+ // the lower bound an optimal solution gives: the costs the backend
+ // minimized are the rounded scaled ones [see cost_scale()], each of which
+ // is at most the rounding error of its variable away from the true one
+ const double scale = cost_scale();
+ const auto & u = f_csp->get_universes();
+ const auto & c = f_csp->get_costs();
+ double rounded = 0 , slack = 0;
+ for( std::size_t i = 0 ; i < n ; ++i ) {
+  double err = 0;
+  for( auto sl = u.starts()[ i ] ; sl < u.starts()[ i + 1 ] ; ++sl ) {
+   const double sc = c[ sl ] * scale;
+   err = std::max( err , std::abs( sc - double( std::llround( sc ) ) ) );
+   }
+  slack += err;
+  rounded += double( std::llround(
+		       c[ f_csp->value_index( i , v_sol[ i ] ) ] * scale ) );
+  }
+ f_lb = std::min( f_value , ( rounded - slack ) / scale );
+
  // a solution of a problem with no costs and only hard constraints is
  // optimal, whether the backend proves the search complete or not
  f_complete = optimal || ( ( ! f_csp->has_costs() ) && f_csp->all_hard() );
@@ -606,13 +685,9 @@ void FlatZincCSPSolver::get_var_solution( Configuration * )
   throw( std::logic_error( "FlatZincCSPSolver::get_var_solution: no "
 			   "solution" ) );
 
- // the ColVariable are there only if the abstract representation has been
- // generated, and then there is one per variable
- auto & var = f_csp->get_abstract_variables();
- if( var.size() != v_sol.size() )
-  return;
- for( std::size_t i = 0 ; i < v_sol.size() ; ++i )
-  var[ i ].set_value( v_sol[ i ] );
+ // the CSPBlock writes it into its ColVariable, if they are there, its
+ // indicators and its sub-Block included
+ f_csp->set_abstract_solution( v_sol );
  }
 
 /*--------------------------------------------------------------------------*/

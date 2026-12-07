@@ -44,6 +44,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   battery checks it against the enumeration of the solutions, and
   `tools/install_flatzinc_backends.sh` installs the MiniZinc bundle
 
+- the indicators of a `CSPBlock`, asked by a `SimpleConfiguration< int >`
+  of value 1 as the configuration of its static variables: a binary
+  ColVariable per value of each universe, with the rows that make one of them
+  1 per variable and tie it to the integer ColVariable, and the Objective
+  of the costs of the values, whose changes (e.g., the Lagrangian term of a
+  `LagBFunction`) become changes of the costs of the physical
+  representation; `set_abstract_solution()` writes an assignment into them
+
+- `set_structure()` of `CSPBlock`, whose `kDecomposition` builds one
+  sub-`CSPBlock` per group of the variables, a constraint over more groups
+  going to the one having most of its variables (the one of the first such
+  variable of the scope in a tie) with copies of the others, and in the
+  father the rows that equal the indicators of each copy to those of its
+  original, which `LagrangianDualSolver` dualizes into the Lagrangian
+  decomposition; the costs of the father go to the sub-Block, while the
+  other changes of a `CSPBlock` with a structure throw exception
+
 - the search of a `CSPBlock`, i.e., the annotations of the solve item of
   FlatZinc (e.g., `int_search`) over its variables, read by `load()`,
   written back by `print()` and kept in netCDF as the attribute `Search`,
@@ -51,6 +68,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instance asks
 
 ### Changed
+
+- `FlatZincCSPSolver` minimizes the costs of the values that are not those
+  of a linear objective in one variable, through an objective it adds to
+  the model, instead of solving the satisfaction problem and returning
+  `kLowPrecision`; fractional costs are scaled and rounded to integers, and
+  `get_lb()` is then the rounded optimum less the rounding error, a bound
+  that holds; `get_var_solution()` writes the indicators and the sub-Block
+  of the `CSPBlock` too
 
 - `tools/install_flatzinc_backends.sh` follows the contract of the
   installers of the modules of SMS++: it accepts `--prefix`, `--version`,

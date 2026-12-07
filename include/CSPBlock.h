@@ -30,11 +30,13 @@
 
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "Block.h"
 #include "Change.h"
 #include "CSPGlobalConstraints.h"
+#include "FRealObjective.h"
 #include "FRowConstraint.h"
 #include "Objective.h"
 #include "OneVarConstraint.h"
@@ -129,8 +131,23 @@ namespace SMSpp_di_unipi_it
  * current domain, and one Constraint per active hard constraint: an
  * FRowConstraint for a linear one with the kLE or the kEQ operator, a
  * :CSPConstraint [see CSPGlobalConstraints.h] for the others. A soft
- * constraint, the holes of a current domain and the costs of the values are
- * not in it, and the CSPBlock has no abstract Objective.
+ * constraint and the holes of a current domain are not in it. The costs of
+ * the values are in it only with the *indicators* [see
+ * generate_abstract_variables()]: a binary ColVariable \f$y_s\f$ per slot
+ * s, i.e., per value \f$d_s\f$ of the universe of a variable v, the rows
+ * \f$\sum_{s \in v} y_s = 1\f$ and \f$x_v = \sum_{s \in v} d_s y_s\f$,
+ * and the Objective \f$\min \sum_s c_s y_s\f$; otherwise the CSPBlock has
+ * no abstract Objective. A change of the coefficients of the Objective, such
+ * as the one of a LagBFunction writing there its Lagrangian term, is a
+ * change of the costs of the values, which the CSPBlock brings into its
+ * physical representation [see add_Modification()].
+ *
+ * The variables may be dealt out to groups [see set_variable_groups()],
+ * which are what the structure of the CSPBlock is made of [see
+ * set_structure()]: one sub-CSPBlock per group and, in the father, the rows
+ * that tie them, which a Lagrangian decomposition dualizes. The physical
+ * representation of the father is still the whole instance, so that a
+ * Solver of constraint programming reads it as it is.
  *
  * A CSPBlock can be load()-ed from a subset of the FlatZinc format, and
  * deserialize()-d and serialize()-d out of and into a netCDF group [see
@@ -243,6 +260,17 @@ class CSPBlock : public Block
   kNE        ///< \f$\sum_i a_i v_i \neq b\f$
   };
 
+ /// the structures the CSPBlock can be given out of its groups
+ /** The structures the CSPBlock can be given out of the groups of its
+  * variables [see set_structure()], numbered as those of SATBlock; the
+  * relaxation of SATBlock, whose linking constraints are rows of the
+  * father, has no counterpart here, a global constraint not being a row. */
+
+ enum structure_type {
+  kNoStructure = 0 ,   ///< no sub-Block, the default
+  kDecomposition = 2   ///< copies of the shared variables, tied in the father
+  };
+
 /*------------------------------ CONSTRUCTOR -------------------------------*/
  /// constructor of CSPBlock, taking a pointer to the father Block
  /** Constructor of CSPBlock. It accepts a pointer to the father Block
@@ -329,10 +357,47 @@ class CSPBlock : public Block
  /** Sets the group of each variable, \p groups having one non-negative
   * entry per variable, or none to say that there are no groups; the groups
   * are numbered from 0 to the largest entry, and a group may be empty. The
-  * groups are what a structure of the CSPBlock is to be built out of, as
-  * in SATBlock; the CSPBlock does not build the structure itself. */
+  * groups are what set_structure() builds the sub-Block out of, hence they
+  * can only be changed as long as the CSPBlock has no structure. */
 
  void set_variable_groups( v_int && groups );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// sets the structure of the CSPBlock out of the groups of its variables
+ /** Sets the structure of the CSPBlock, given by the int value of \p strc if
+  * it is a SimpleConfiguration< int >, or, if \p strc is nullptr, of the
+  * f_structure_Configuration of the BlockConfig; if neither is there, the
+  * structure is left as it is. The values are those of structure_type, and
+  * kDecomposition needs the groups of the variables [see
+  * set_variable_groups()] and no active soft constraint, whose weight would
+  * have no place in the Objective of a sub-Block. With kDecomposition there
+  * is one sub-CSPBlock per group, holding the variables of the group, with
+  * their current domains and their costs, and the constraints whose scope
+  * is in the group, with their weights and activity; a constraint whose
+  * scope is in more than one group goes to the group having most of its
+  * variables, the one of the first such variable of the scope in a tie,
+  * whose sub-Block gets a copy of each variable of another group in it,
+  * with the same universe and current domain and costs 0. The sub-Block
+  * have the indicators [see generate_abstract_variables()], and the rows of
+  * the father are \f$y'_s - y_s = 0\f$ for each copy and each value of its
+  * universe, y' being the indicator of the copy and y that of the original.
+  * A Lagrangian relaxation of these is the Lagrangian decomposition, whose
+  * bound is the optimum over the intersection of the convex hulls of the
+  * sub-Block. The father has no Variable and an Objective with no terms.
+  *
+  * Since a sub-Block is chosen by the scope order in a tie, the order is a
+  * way to say which group a constraint belongs to: e.g., in a crossword
+  * whose slots are the groups, each holding its word variable and the cells
+  * it owns, the table of a slot lists its word variable first, and goes to
+  * that slot even if none of its cells is owned by it.
+  *
+  * The structure can be changed as long as the abstract representation has
+  * not been generated, the sub-Block being thrown away and built anew; after
+  * that it throws exception. With a structure, the costs of the values can
+  * be changed [see chg_costs()], which is brought into the sub-Block, while
+  * the other changes of the physical representation throw exception. */
+
+ void set_structure( Configuration * strc = nullptr ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// sets the search of the CSPBlock, part of the physical representation
@@ -353,12 +418,18 @@ class CSPBlock : public Block
  /** Builds the abstract representation of the variables [see
   * generate_abstract_constraints() for the constraints], one integer
   * ColVariable per variable of the CSPBlock, and registers them with
-  * add_static_variable(). Each ColVariable is made integer; its numeric
-  * bounds, i.e., the min and the max of its current domain, are a box
-  * OneVarConstraint built by generate_abstract_constraints(), since a
+  * add_static_variable() as the group "x". Each ColVariable is made integer;
+  * its numeric bounds, i.e., the min and the max of its current domain, are
+  * a box OneVarConstraint built by generate_abstract_constraints(), since a
   * ColVariable carries only sign and unit bounds in its type, not an
-  * arbitrary min..max [see ColVariable.h]. The method guards against being
-  * called twice, as the Block protocol asks. */
+  * arbitrary min..max [see ColVariable.h]. With \p stvv (or, if it is
+  * nullptr, the f_static_variables_Configuration of the BlockConfig, if
+  * any) a SimpleConfiguration< int > of value 1, the indicators are built
+  * too, one binary ColVariable per slot in the static group "y" [see the
+  * class]; the sub-Block of a structure always have them, and a CSPBlock with
+  * a structure has no Variable of its own, all of them being in the
+  * sub-Block. The method guards against being called twice, as the Block
+  * protocol asks. */
 
  void generate_abstract_variables( Configuration * stvv = nullptr ) override;
 
@@ -373,17 +444,27 @@ class CSPBlock : public Block
   * kLinear with the kNE operator are the module-local :CSPConstraint [see
   * CSPGlobalConstraints.h], each reusing is_satisfied() as its verifier. A
   * soft constraint is not built, since its weight belongs to the objective
-  * [see generate_objective()]. */
+  * [see generate_objective()]. With the indicators, the rows \f$\sum_{s \in
+  * v} y_s = 1\f$ and \f$x_v - \sum_{s \in v} d_s y_s = 0\f$ of each
+  * variable v are the static groups "onehot" and "channel". With a
+  * structure, the sub-Block generate theirs and the father has the rows that
+  * tie them [see set_structure()], the static group "linking". */
 
  void generate_abstract_constraints( Configuration * stcc = nullptr )
   override;
 
 /*--------------------- Methods for handling Objective ---------------------*/
- /// does nothing: the CSPBlock has no abstract Objective
- /** The costs of the values and the weights of the soft constraints are only
-  * in the physical representation [see get_objective_value()]. */
+ /// builds the abstract Objective, if the CSPBlock has the indicators
+ /** Without the indicators [see generate_abstract_variables()] this does
+  * nothing, the costs of the values and the weights of the soft constraints
+  * being only in the physical representation [see get_objective_value()].
+  * With them, it builds the FRealObjective \f$\min \sum_s c_s y_s\f$, the
+  * s-th term being the indicator of the s-th slot; an active soft
+  * constraint, whose weight is not in it, throws exception. With a
+  * structure the terms are those of the sub-Block, and the Objective of the
+  * father has none. */
 
- void generate_objective( Configuration * = nullptr ) override {}
+ void generate_objective( Configuration * objc = nullptr ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// returns the abstract integer ColVariable, one per variable
@@ -397,12 +478,78 @@ class CSPBlock : public Block
   return( v_var );
   }
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns the indicators, one binary ColVariable per slot
+ /** Returns the indicators of the abstract representation, one per slot
+  * [see generate_abstract_variables()]; it is empty if there are none, and
+  * always for a CSPBlock with a structure, whose indicators are those of the
+  * sub-Block [see indicator()]. */
+
+ [[nodiscard]] std::vector< ColVariable > & get_indicators( void ) {
+  return( v_y );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns the ColVariable of the i-th variable, wherever it is
+ /** Returns the integer ColVariable of the i-th variable, the one of the
+  * CSPBlock without a structure and the one of the sub-Block of its group
+  * with a structure [see set_structure()]; an exception is thrown if the
+  * abstract Variable have not been generated. */
+
+ [[nodiscard]] ColVariable & var( Index i );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns the indicator of the s-th slot, wherever it is
+ /** As var(), for the indicator of the s-th slot; an exception is thrown if
+  * there are no indicators. */
+
+ [[nodiscard]] ColVariable & indicator( Index s );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes the values in \p a into the abstract Variable
+ /** Writes the values in \p a, one per variable, into the abstract
+  * representation: the ColVariable of each variable takes its value, and,
+  * with the indicators, the indicator of a slot is 1 if its value is the
+  * one of its variable and 0 otherwise. With a structure the values go to
+  * the sub-Block, a copy taking the value of its original. Nothing is done
+  * if the abstract Variable have not been generated; an exception is thrown
+  * if \p a does not have one value per variable. This is what a Solver
+  * that reads the physical representation calls to give its solution [see
+  * FlatZincCSPSolver::get_var_solution()]. */
+
+ void set_abstract_solution( std::span< const int > a );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns the rows of the father that tie the sub-Block
+ /** Returns the rows of the father that tie the sub-Block of a structure
+  * [see set_structure()], one per copy and value of its universe, in the
+  * order of the copies; it is empty without a structure or until
+  * generate_abstract_constraints() is called. */
+
+ [[nodiscard]] const std::vector< FRowConstraint > &
+  get_linking_constraints( void ) const { return( v_link_c ); }
+
 /*------------------ Methods for reading the data of the CSPBlock ----------*/
  /// the sense of the objective, which is minimization
 
  [[nodiscard]] int get_objective_sense( void ) const override {
   return( Objective::eMin );
   }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns the structure of the CSPBlock, a structure_type value
+
+ [[nodiscard]] int get_structure_type( void ) const { return( f_structure ); }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns the copies of a structure: group, original, index in the group
+ /** Returns the copies of the structure [see set_structure()], each as the
+  * group whose sub-Block has it, the original variable and the index of the
+  * copy among the variables of that sub-Block; it is empty without a
+  * structure. */
+
+ [[nodiscard]] const std::vector< std::tuple< Index , Index , Index > > &
+  get_copies( void ) const { return( v_copies ); }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// returns the number of variables
@@ -660,14 +807,28 @@ class CSPBlock : public Block
 		  ModParam issueMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// brings a change of the Objective into the costs of the values
+ /** Extends Block::add_Modification(): a change of the coefficients of the
+  * abstract Objective [see generate_objective()], e.g., the Lagrangian term
+  * a LagBFunction writes there, is brought into the costs of the values of
+  * the physical representation, as chg_costs() with an eDryRun issueAMod
+  * would do, the Solver attached to the CSPBlock being told of it by the
+  * CSPBlockMod of eChgCost type; then the Modification goes on as usual. */
+
+ void add_Modification( sp_Mod mod , ChnlName chnl = 0 ) override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// changes the costs of the values of the slots in the Range
  /** Changes the costs of the values of the slots in the Range \p rng [see
   * value_index()], the new ones being in \p NCost. The CSPBlockRngdMod
-  * issued has type eChgCost and the Range of the slots. An exception is
-  * thrown if \p NCost is shorter than \p rng or a cost is not finite. */
+  * issued has type eChgCost and the Range of the slots. If the abstract
+  * Objective is there [see generate_objective()], its coefficients follow,
+  * as \p issueAMod says; with a structure, the costs of the sub-Block
+  * follow as well. An exception is thrown if \p NCost is shorter than \p
+  * rng or a cost is not finite. */
 
  void chg_costs( MF_dbl_sp NCost , Range rng = INFRange ,
-		 ModParam issueMod = eNoBlck );
+		 ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// changes the costs of the values of the slots in the Subset
@@ -676,7 +837,7 @@ class CSPBlock : public Block
   * otherwise, together with \p NCost. */
 
  void chg_costs( MF_dbl_sp NCost , Subset && nms , bool ordered = false ,
-		 ModParam issueMod = eNoBlck );
+		 ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// changes the weights of the constraints in the Range
@@ -828,6 +989,33 @@ class CSPBlock : public Block
  Modification::ModConcern set_active( Index k , bool active );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// throws exception, from \p method, if the CSPBlock has a structure
+
+ void check_no_structure( const char * method ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns the variable whose universe the s-th slot is in
+
+ [[nodiscard]] Index slot_variable( Index s ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// throws away the sub-Block, and whatever tells how they are made
+
+ void guts_of_reset_structure( void );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// builds the sub-Block of the structure \p type [see set_structure()]
+
+ void guts_of_set_structure( int type );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns the sub-CSPBlock of the group g
+
+ [[nodiscard]] CSPBlock & group_Block( Index g ) const {
+  return( *static_cast< CSPBlock * >( v_Block[ g ] ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// empties the CSPBlock, its abstract representation included
 
  void guts_of_destructor( void );
@@ -854,6 +1042,14 @@ class CSPBlock : public Block
 
  std::string f_search;    ///< the annotations of the solve item, if any
 
+ int f_structure = kNoStructure;  ///< the structure_type of the CSPBlock
+
+ /// with a structure, the index of each variable in the sub-Block of its group
+ std::vector< Index > v_local;
+
+ /// with a structure, the copies: group, original, index in the group
+ std::vector< std::tuple< Index , Index , Index > > v_copies;
+
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  // the abstract representation [see generate_abstract_variables() and
  // generate_abstract_constraints()]; v_var is declared before the
@@ -866,8 +1062,14 @@ class CSPBlock : public Block
  ///< first bit of AR == 1 if the Variable have been constructed
  static constexpr unsigned char HasCns = 2;
  ///< second bit of AR == 1 if the Constraint have been constructed
+ static constexpr unsigned char HasObj = 4;
+ ///< third bit of AR == 1 if the Objective has been constructed
+
+ bool f_indicators = false;  ///< true if the indicators are (to be) built
 
  std::vector< ColVariable > v_var;  ///< one integer ColVariable per variable
+
+ std::vector< ColVariable > v_y;  ///< the indicators, one binary per slot
 
  std::vector< BoxConstraint > v_box;  ///< the min..max bound of each variable
 
@@ -882,6 +1084,14 @@ class CSPBlock : public Block
  std::vector< CumulativeConstraint > v_cumul;  ///< the kCumulative ones
 
  std::vector< NotEqualConstraint > v_ne;  ///< the kLinear kNE constraints
+
+ std::vector< FRowConstraint > v_onehot;  ///< sum of the indicators = 1
+
+ std::vector< FRowConstraint > v_channel;  ///< x - sum of d y = 0
+
+ std::vector< FRowConstraint > v_link_c;  ///< the rows tying the sub-Block
+
+ FRealObjective f_obj;  ///< the costs of the values, with the indicators
 
 /*----------------------- PRIVATE PART OF THE CLASS ------------------------*/
 

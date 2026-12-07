@@ -26,7 +26,13 @@ values, one per variable, which it checks against the constraints and whose
 objective value it computes. Its abstract representation is one integer
 variable per variable, bounded by its current domain, and one constraint per
 active hard constraint, the global ones carrying a check of an assignment
-and, where a cheap one is valid, a linear relaxation.
+and, where a cheap one is valid, a linear relaxation; on request, it also
+has a binary indicator per value, with the Objective of the costs of the
+values. Out of the groups of the variables, `set_structure()` builds one
+sub-`CSPBlock` per group, with copies of the variables a constraint shares
+with another group, and the rows that tie the copies to their originals in
+the father, which a `LagrangianDualSolver` dualizes into a Lagrangian
+decomposition.
 
 A `CSPBlock` is read from a subset of FlatZinc, the language into which
 MiniZinc flattens a model for a solver (the documentation of `load()` lists
@@ -41,7 +47,8 @@ removing or splitting a value) and brings them back.
 A `CSPBlock` is solved by `FlatZincCSPSolver`, which writes its FlatZinc as
 a MiniZinc model, runs the MiniZinc driver on it as a separate process with
 the backend chosen by its parameters (e.g., OR-Tools CP-SAT, Gecode or
-Chuffed) and reads the solution back.
+Chuffed) and reads the solution back; the costs of the values are the
+objective it minimizes.
 
 
 ## Getting started

@@ -77,8 +77,8 @@ namespace SMSpp_di_unipi_it
  * minimize" the backend prints the improving ones, the last being the best),
  * sets the status to kOK if a solution is found and proven optimal,
  * kLowPrecision if a solution is found but the backend could not prove it
- * optimal (a soft constraint, or costs that are not a linear objective in
- * one variable [see CSPBlock::print()]), kStopTime if the time limit
+ * optimal (a soft constraint, which the backend enforces as a hard one),
+ * kStopTime if the time limit
  * dblMaxTime is reached first (the process is then terminated, with those
  * it started), kInfeasible if the backend reports =====UNSATISFIABLE=====
  * and all the constraints are hard, and kError if it fails for any other
@@ -88,11 +88,21 @@ namespace SMSpp_di_unipi_it
  * evaluates; get_ub() is that value and get_lb() is it too after kOK, -INF
  * otherwise.
  *
+ * Costs of the values that are not those of a linear objective in one
+ * variable [see CSPBlock::print()] are minimized through an objective that
+ * compute() adds to the model, the cost of the value of each variable with
+ * costs picked by the position of its value in its universe. Since the
+ * backends minimize integers, the costs are multiplied by cost_scale() and
+ * rounded: integer costs are kept as they are, and then get_lb() is the
+ * value of the solution, while for the others get_lb() is the rounded
+ * optimum less the largest rounding error of each variable, a bound that
+ * holds whatever the rounding, at most the number of the variables times
+ * 0.5 / cost_scale() below the true optimum.
+ *
  * The solution is read through get_solution(), one value per variable, as
  * CSPBlock::is_feasible( std::span ) takes it; get_var_solution() also
- * writes it into the ColVariable of the abstract representation of the
- * CSPBlock, if this has been generated [see
- * CSPBlock::generate_abstract_variables()].
+ * writes it into the abstract representation of the CSPBlock, if this has
+ * been generated [see CSPBlock::set_abstract_solution()].
  *
  * A FlatZincCSPSolver reads the Modification of the CSPBlock [see
  * add_Modification()], the CSPBlockMod of a change of the physical
@@ -264,7 +274,7 @@ class FlatZincCSPSolver : public Solver
  /// the lower bound: the value of the solution if complete, -INF otherwise
 
  [[nodiscard]] OFValue get_lb( void ) override {
-  return( f_complete && f_has_sol ? OFValue( f_value ) : -Inf< OFValue >() );
+  return( f_complete && f_has_sol ? OFValue( f_lb ) : -Inf< OFValue >() );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -281,10 +291,12 @@ class FlatZincCSPSolver : public Solver
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// writes the solution into the abstract ColVariable of the CSPBlock
- /** Writes the solution found into the integer ColVariable of the abstract
-  * representation of the CSPBlock, if it has been generated, and does
-  * nothing otherwise, the solution being read by get_solution(); throws if
-  * there is no solution [see has_var_solution()]. */
+ /** Writes the solution found into the abstract representation of the
+  * CSPBlock [see CSPBlock::set_abstract_solution()], i.e., its integer
+  * ColVariable, its indicators and those of its sub-Block, if it has been
+  * generated, and does nothing otherwise, the solution being read by
+  * get_solution(); throws if there is no solution [see
+  * has_var_solution()]. */
 
  void get_var_solution( Configuration * solc = nullptr ) override;
 
@@ -343,6 +355,16 @@ class FlatZincCSPSolver : public Solver
 
  int parse_output( const std::string & out );
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the factor the costs are multiplied by before being rounded
+ /** Returns the factor the costs of the values are multiplied by, and then
+  * rounded to integers, when flatzinc() writes them as the objective: 1 if
+  * they are integers whose largest absolute values, one per variable, sum to
+  * at most 2^30 (the width of the integers of the backends), otherwise the
+  * largest factor not above 10^6 that keeps that sum within 2^30. */
+
+ [[nodiscard]] double cost_scale( void ) const;
+
 /*---------------------------- PROTECTED FIELDS ----------------------------*/
 
  CSPBlock * f_csp = nullptr;   ///< the CSPBlock being solved
@@ -364,6 +386,8 @@ class FlatZincCSPSolver : public Solver
  bool f_complete = false;      ///< if the backend ended the search
 
  double f_value = Inf< double >();  ///< the objective value of the solution
+
+ double f_lb = - Inf< double >();  ///< the lower bound it gives if optimal
 
 /*----------------------- PRIVATE PART OF THE CLASS ------------------------*/
 

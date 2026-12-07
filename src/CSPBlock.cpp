@@ -28,6 +28,7 @@
 #include <numeric>
 #include <sstream>
 
+#include "C05Function.h"
 #include "CSPBlock.h"
 
 /*--------------------------------------------------------------------------*/
@@ -1181,6 +1182,15 @@ void CSPBlock::check_weights( const v_dbl & weights , Index first ) const
 
 /*--------------------------------------------------------------------------*/
 
+void CSPBlock::check_no_structure( const char * method ) const
+{
+ if( f_structure != kNoStructure )
+  throw( std::logic_error( std::string( method ) + ": not available for a "
+			   "CSPBlock with a structure" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void CSPBlock::guts_of_destructor( void )
 {
  // the Constraint go before the ColVariable they are active in, and are told
@@ -1192,10 +1202,18 @@ void CSPBlock::guts_of_destructor( void )
  Constraint::clear( v_element );
  Constraint::clear( v_cumul );
  Constraint::clear( v_ne );
+ Constraint::clear( v_onehot );
+ Constraint::clear( v_channel );
+ Constraint::clear( v_link_c );
+ f_obj.clear();
+ reset_objective();
  reset_static_constraints();
  reset_static_variables();
+ v_y.clear();
  v_var.clear();
  AR = 0;
+ f_indicators = false;
+ guts_of_reset_structure();
 
  v_universe.clear();
  v_flag().swap( v_domain );
@@ -1378,6 +1396,9 @@ void CSPBlock::deserialize( const netCDF::NcGroup & group )
 
 void CSPBlock::set_variable_groups( v_int && groups )
 {
+ if( f_structure != kNoStructure )
+  throw( std::logic_error( "CSPBlock::set_variable_groups: the groups of a "
+			   "CSPBlock with a structure cannot change" ) );
  if( ( ! groups.empty() ) && ( groups.size() != get_number_variables() ) )
   throw( std::invalid_argument( "CSPBlock::set_variable_groups: one group "
 				"per variable is needed" ) );
@@ -1389,6 +1410,165 @@ void CSPBlock::set_variable_groups( v_int && groups )
  }
 
 /*--------------------------------------------------------------------------*/
+
+void CSPBlock::set_structure( Configuration * strc )
+{
+ if( ( ! strc ) && f_BlockConfig )
+  strc = f_BlockConfig->f_structure_Configuration;
+
+ if( ! strc )  // nobody is choosing: the structure is left as it is
+  return;
+
+ auto ci = dynamic_cast< SimpleConfiguration< int > * >( strc );
+ if( ! ci )
+  throw( std::invalid_argument( "CSPBlock::set_structure: the structure "
+				"is a SimpleConfiguration< int >" ) );
+
+ const int type = ci->value();
+ if( ( type != kNoStructure ) && ( type != kDecomposition ) )
+  throw( std::invalid_argument( "CSPBlock::set_structure: unknown "
+				"structure " + std::to_string( type ) ) );
+
+ guts_of_set_structure( type );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CSPBlock::guts_of_reset_structure( void )
+{
+ for( auto sub : v_Block )
+  delete sub;
+ v_Block.clear();
+
+ std::vector< Index >().swap( v_local );
+ v_copies.clear();
+ f_structure = kNoStructure;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CSPBlock::guts_of_set_structure( int type )
+{
+ static const std::string _prfx = "CSPBlock::set_structure: ";
+
+ if( AR )
+  throw( std::logic_error( _prfx + "the abstract representation has been "
+			   "generated" ) );
+
+ guts_of_reset_structure();
+ if( type == kNoStructure )
+  return;
+
+ const auto n = get_number_variables();
+ const auto m = get_number_constraints();
+ if( v_group.empty() && n )
+  throw( std::logic_error( _prfx + "the variables have no groups" ) );
+ for( Index k = 0 ; k < m ; ++k )
+  if( v_active[ k ] && ( ! is_hard( k ) ) )
+   throw( std::logic_error( _prfx + "the soft constraint " +
+			    std::to_string( k ) + " is active" ) );
+
+ const Index P = n ? Index( *std::max_element( v_group.begin() ,
+					       v_group.end() ) ) + 1 : 1;
+ const auto & start = v_universe.starts();
+
+ // the variables of each group, the own ones first and in their order, the
+ // copies after them; orig[ g ][ l ] is the original of the l-th one
+ std::vector< v_v_int > univ( P );
+ std::vector< std::vector< Index > > orig( P );
+ v_local.resize( n );
+ for( Index i = 0 ; i < n ; ++i ) {
+  const auto g = v_group[ i ];
+  v_local[ i ] = orig[ g ].size();
+  orig[ g ].push_back( i );
+  const auto u = v_universe[ i ];
+  univ[ g ].emplace_back( u.begin() , u.end() );
+  }
+ std::vector< Index > n_own( P );
+ for( Index g = 0 ; g < P ; ++g )
+  n_own[ g ] = orig[ g ].size();
+
+ std::vector< v_int > kinds( P );
+ std::vector< v_v_int > scopes( P ) , params( P );
+ std::vector< v_dbl > weights( P );
+ std::vector< v_flag > active( P );
+ std::map< std::pair< Index , Index > , Index > copy;
+
+ for( Index k = 0 ; k < m ; ++k ) {
+  const auto sc = v_scope[ k ];
+
+  // the group having most of the variables of the scope, the one of the
+  // first such variable in a tie, group 0 for an empty scope
+  Index g = 0;
+  if( ! sc.empty() ) {
+   std::map< Index , Index > count;
+   for( auto v : sc )
+    ++count[ v_group[ v ] ];
+   Index best = 0;
+   for( const auto & gc : count )
+    best = std::max( best , gc.second );
+   for( auto v : sc )
+    if( count[ v_group[ v ] ] == best ) {
+     g = v_group[ v ];
+     break;
+     }
+   }
+
+  v_int lsc;
+  lsc.reserve( sc.size() );
+  for( auto v : sc ) {
+   if( Index( v_group[ v ] ) == g ) {
+    lsc.push_back( int( v_local[ v ] ) );
+    continue;
+    }
+   auto it = copy.find( { g , Index( v ) } );
+   if( it == copy.end() ) {
+    it = copy.emplace( std::make_pair( g , Index( v ) ) ,
+		       orig[ g ].size() ).first;
+    orig[ g ].push_back( v );
+    const auto u = v_universe[ v ];
+    univ[ g ].emplace_back( u.begin() , u.end() );
+    v_copies.emplace_back( g , Index( v ) , it->second );
+    }
+   lsc.push_back( int( it->second ) );
+   }
+
+  const auto pr = v_param[ k ];
+  kinds[ g ].push_back( v_kind[ k ] );
+  scopes[ g ].push_back( std::move( lsc ) );
+  params[ g ].emplace_back( pr.begin() , pr.end() );
+  weights[ g ].push_back( v_weights[ k ] );
+  active[ g ].push_back( v_active[ k ] );
+  }
+
+ for( Index g = 0 ; g < P ; ++g ) {
+  auto sub = new CSPBlock( this );
+  sub->load( std::move( univ[ g ] ) , std::move( kinds[ g ] ) ,
+	     std::move( scopes[ g ] ) , std::move( params[ g ] ) ,
+	     std::move( weights[ g ] ) );
+  sub->v_active = std::move( active[ g ] );
+
+  // the current domains of all, the costs of the own variables only
+  const auto & lstart = sub->v_universe.starts();
+  for( Index l = 0 ; l < orig[ g ].size() ; ++l ) {
+   const auto i = orig[ g ][ l ];
+   std::copy( v_domain.begin() + start[ i ] ,
+	      v_domain.begin() + start[ i + 1 ] ,
+	      sub->v_domain.begin() + lstart[ l ] );
+   if( l < n_own[ g ] )
+    std::copy( v_costs.begin() + start[ i ] ,
+	       v_costs.begin() + start[ i + 1 ] ,
+	       sub->v_costs.begin() + lstart[ l ] );
+   }
+
+  sub->f_indicators = true;
+  add_nested_Block( sub );
+  }
+
+ f_structure = type;
+ }
+
+/*--------------------------------------------------------------------------*/
 /*-------------- Methods for handling Variable and Constraint --------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -1397,12 +1577,31 @@ void CSPBlock::generate_abstract_variables( Configuration * stvv )
  if( AR & HasVar )  // the variables are there already
   return;             // nothing to do
 
+ if( ( ! stvv ) && f_BlockConfig )
+  stvv = f_BlockConfig->f_static_variables_Configuration;
+ if( const auto sc = dynamic_cast< SimpleConfiguration< int > * >( stvv ) )
+  f_indicators = f_indicators || ( sc->value() == 1 );
+
+ if( f_structure != kNoStructure ) {  // all of them are in the sub-Block
+  for( auto sub : v_Block )
+   sub->generate_abstract_variables();
+  AR |= HasVar;
+  return;
+  }
+
  const auto n = get_number_variables();
  v_var.resize( n );   // resized once, so the ColVariable do not move
  for( Index i = 0 ; i < n ; ++i )
   v_var[ i ].is_integer( true , eNoBlck );  // integer; bounds are the box
 
  add_static_variable( v_var , "x" );
+
+ if( f_indicators ) {  // one binary per slot
+  v_y.resize( get_number_values() );
+  for( auto & y : v_y )
+   y.set_type( ColVariable::kBinary , eNoBlck );
+  add_static_variable( v_y , "y" );
+  }
 
  AR |= HasVar;
 
@@ -1417,6 +1616,33 @@ void CSPBlock::generate_abstract_constraints( Configuration * stcc )
 
  if( AR & HasCns )  // the constraints are there already
   return;             // nothing to do
+
+ if( f_structure != kNoStructure ) {  // the rows that tie the sub-Block
+  for( auto sub : v_Block )
+   sub->generate_abstract_constraints();
+  Index nr = 0;
+  for( const auto & cp : v_copies )
+   nr += v_universe[ std::get< 1 >( cp ) ].size();
+  v_link_c.resize( nr );
+  nr = 0;
+  for( const auto & [ g , v , l ] : v_copies ) {
+   auto & cs = group_Block( g );
+   auto & os = group_Block( v_group[ v ] );
+   const auto fc = cs.v_universe.starts()[ l ];
+   const auto fo = os.v_universe.starts()[ v_local[ v ] ];
+   for( Index j = 0 ; j < v_universe[ v ].size() ; ++j ) {
+    LinearFunction::v_coeff_pair coeffs;
+    coeffs.emplace_back( & cs.v_y[ fc + j ] , 1 );
+    coeffs.emplace_back( & os.v_y[ fo + j ] , -1 );
+    auto & r = v_link_c[ nr++ ];
+    r.set_both( 0 , eNoBlck );
+    r.set_function( new LinearFunction( std::move( coeffs ) ) , eNoBlck );
+    }
+   }
+  add_static_constraint( v_link_c , "linking" );
+  AR |= HasCns;
+  return;
+  }
 
  const auto n = get_number_variables();
  const auto m = get_number_constraints();
@@ -1548,9 +1774,149 @@ void CSPBlock::generate_abstract_constraints( Configuration * stcc )
  if( ! v_element.empty() ) add_static_constraint( v_element , "element" );
  if( ! v_cumul.empty() )   add_static_constraint( v_cumul , "cumulative" );
 
+ if( f_indicators ) {  // one value per variable, and x is that value
+  const auto & start = v_universe.starts();
+  const auto & val = v_universe.values();
+  v_onehot.resize( n );
+  v_channel.resize( n );
+  for( Index i = 0 ; i < n ; ++i ) {
+   LinearFunction::v_coeff_pair oh , ch;
+   oh.reserve( start[ i + 1 ] - start[ i ] );
+   ch.reserve( start[ i + 1 ] - start[ i ] + 1 );
+   ch.emplace_back( & v_var[ i ] , 1 );
+   for( auto sl = start[ i ] ; sl < start[ i + 1 ] ; ++sl ) {
+    oh.emplace_back( & v_y[ sl ] , 1 );
+    if( val[ sl ] )
+     ch.emplace_back( & v_y[ sl ] , - double( val[ sl ] ) );
+    }
+   v_onehot[ i ].set_both( 1 , eNoBlck );
+   v_onehot[ i ].set_function( new LinearFunction( std::move( oh ) ) ,
+			       eNoBlck );
+   v_channel[ i ].set_both( 0 , eNoBlck );
+   v_channel[ i ].set_function( new LinearFunction( std::move( ch ) ) ,
+				eNoBlck );
+   }
+  add_static_constraint( v_onehot , "onehot" );
+  add_static_constraint( v_channel , "channel" );
+  }
+
  AR |= HasCns;
 
  }  // end( CSPBlock::generate_abstract_constraints )
+
+/*--------------------------------------------------------------------------*/
+
+void CSPBlock::generate_objective( Configuration * objc )
+{
+ if( AR & HasObj )  // the Objective is there already
+  return;           // nothing to do
+
+ generate_abstract_variables();
+
+ if( f_structure != kNoStructure ) {  // all the terms are in the sub-Block
+  for( auto sub : v_Block )
+   sub->generate_objective();
+  f_obj.set_function( new LinearFunction( LinearFunction::v_coeff_pair() ,
+					  0 ) , eNoMod );
+  f_obj.set_sense( Objective::eMin , eNoMod );
+  set_objective( & f_obj , eNoMod );
+  AR |= HasObj;
+  return;
+  }
+
+ if( ! f_indicators )  // the costs are only in the physical representation
+  return;
+
+ for( Index k = 0 ; k < get_number_constraints() ; ++k )
+  if( v_active[ k ] && ( ! is_hard( k ) ) )
+   throw( std::logic_error( "CSPBlock::generate_objective: the soft "
+			    "constraint " + std::to_string( k ) +
+			    " is active" ) );
+
+ // the s-th term is the indicator of the s-th slot
+ LinearFunction::v_coeff_pair coeffs;
+ coeffs.reserve( v_y.size() );
+ for( Index s = 0 ; s < v_y.size() ; ++s )
+  coeffs.emplace_back( & v_y[ s ] , v_costs[ s ] );
+
+ f_obj.set_function( new LinearFunction( std::move( coeffs ) , 0 ) , eNoMod );
+ f_obj.set_sense( Objective::eMin , eNoMod );
+ set_objective( & f_obj , eNoMod );
+
+ AR |= HasObj;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+Block::Index CSPBlock::slot_variable( Index s ) const
+{
+ const auto & start = v_universe.starts();
+ return( Index( std::upper_bound( start.begin() , start.end() , s ) -
+		start.begin() ) - 1 );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+ColVariable & CSPBlock::var( Index i )
+{
+ if( ( ! ( AR & HasVar ) ) || ( i >= get_number_variables() ) )
+  throw( std::logic_error( "CSPBlock::var: the ColVariable have not been "
+			   "generated" ) );
+ if( f_structure == kNoStructure )
+  return( v_var[ i ] );
+ return( group_Block( v_group[ i ] ).var( v_local[ i ] ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+ColVariable & CSPBlock::indicator( Index s )
+{
+ if( ( ! ( AR & HasVar ) ) || ( s >= get_number_values() ) )
+  throw( std::logic_error( "CSPBlock::indicator: the ColVariable have not "
+			   "been generated" ) );
+ if( f_structure == kNoStructure ) {
+  if( v_y.empty() )
+   throw( std::logic_error( "CSPBlock::indicator: there are no "
+			    "indicators" ) );
+  return( v_y[ s ] );
+  }
+ const auto i = slot_variable( s );
+ auto & sub = group_Block( v_group[ i ] );
+ return( sub.indicator( sub.v_universe.starts()[ v_local[ i ] ] +
+			( s - v_universe.starts()[ i ] ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CSPBlock::set_abstract_solution( std::span< const int > a )
+{
+ check_assignment( a , "CSPBlock::set_abstract_solution" );
+ if( ! ( AR & HasVar ) )  // nothing to write into
+  return;
+
+ if( f_structure != kNoStructure ) {  // to the sub-Block, copies included
+  std::vector< v_int > la( v_Block.size() );
+  for( Index g = 0 ; g < v_Block.size() ; ++g )
+   la[ g ].resize( group_Block( g ).get_number_variables() );
+  for( Index i = 0 ; i < a.size() ; ++i )
+   la[ v_group[ i ] ][ v_local[ i ] ] = a[ i ];
+  for( const auto & [ g , v , l ] : v_copies )
+   la[ g ][ l ] = a[ v ];
+  for( Index g = 0 ; g < v_Block.size() ; ++g )
+   group_Block( g ).set_abstract_solution( la[ g ] );
+  return;
+  }
+
+ for( Index i = 0 ; i < a.size() ; ++i )
+  v_var[ i ].set_value( a[ i ] );
+ if( v_y.empty() )
+  return;
+ const auto & start = v_universe.starts();
+ const auto & val = v_universe.values();
+ for( Index i = 0 ; i < a.size() ; ++i )
+  for( auto sl = start[ i ] ; sl < start[ i + 1 ] ; ++sl )
+   v_y[ sl ].set_value( val[ sl ] == a[ i ] ? 1 : 0 );
+ }
 
 /*--------------------------------------------------------------------------*/
 /*----------------- Methods for reading the data of the CSPBlock -----------*/
@@ -1732,6 +2098,18 @@ bool CSPBlock::is_feasible( bool useabstract , Configuration * fsbc )
   throw( std::logic_error( "CSPBlock::is_feasible: the abstract constraints "
 			   "are not generated" ) );
 
+ if( f_structure != kNoStructure ) {  // the sub-Block, and what ties them
+  for( auto sub : v_Block )
+   if( ! sub->is_feasible( true , fsbc ) )
+    return( false );
+  for( auto & r : v_link_c ) {
+   r.compute();
+   if( ! r.feasible() )
+    return( false );
+   }
+  return( true );
+  }
+
  const auto chk = []( auto & vec ) {
   for( auto & c : vec ) {
    c.compute();
@@ -1742,7 +2120,8 @@ bool CSPBlock::is_feasible( bool useabstract , Configuration * fsbc )
   };
 
  return( chk( v_box ) && chk( v_lin ) && chk( v_ne ) && chk( v_alldiff ) &&
-	 chk( v_table ) && chk( v_element ) && chk( v_cumul ) );
+	 chk( v_table ) && chk( v_element ) && chk( v_cumul ) &&
+	 chk( v_onehot ) && chk( v_channel ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1931,6 +2310,7 @@ void CSPBlock::print( std::ostream & output , char vlvl ) const
 void CSPBlock::chg_domains( Subset && nms , v_v_int && domains , bool ordered ,
 			    ModParam issueMod )
 {
+ check_no_structure( "CSPBlock::chg_domains" );
  if( nms.empty() )  // nothing to change
   return;
  if( domains.size() < nms.size() )
@@ -1997,6 +2377,7 @@ void CSPBlock::chg_domains( Subset && nms , v_v_int && domains , bool ordered ,
 void CSPBlock::chg_domains( v_v_int && domains , Range rng ,
 			    ModParam issueMod )
 {
+ check_no_structure( "CSPBlock::chg_domains" );
  rng.second = std::min( rng.second , Index( get_number_variables() ) );
  if( rng.second <= rng.first )  // nothing to change
   return;
@@ -2010,6 +2391,10 @@ void CSPBlock::chg_domains( v_v_int && domains , Range rng ,
 void CSPBlock::add_values( Subset && nms , v_v_int && values ,
 			   ModParam issueMod )
 {
+ check_no_structure( "CSPBlock::add_values" );
+ if( ! v_y.empty() )
+  throw( std::logic_error( "CSPBlock::add_values: the indicators "
+			   "cannot follow the change" ) );
  if( nms.empty() )  // nothing to change
   return;
  if( values.size() < nms.size() )
@@ -2077,7 +2462,54 @@ void CSPBlock::add_values( Subset && nms , v_v_int && values ,
 
 /*--------------------------------------------------------------------------*/
 
-void CSPBlock::chg_costs( MF_dbl_sp NCost , Range rng , ModParam issueMod )
+void CSPBlock::add_Modification( sp_Mod mod , ChnlName chnl )
+{
+ // a change of the coefficients of the Objective, e.g., the Lagrangian term
+ // a LagBFunction writes there, is a change of the costs of the values,
+ // which the physical representation follows
+ if( ( AR & HasObj ) && ( f_structure == kNoStructure ) &&
+     ( ! v_y.empty() ) ) {
+  auto lf = static_cast< LinearFunction * >( f_obj.get_function() );
+  Subset idx;
+  if( auto rm =
+      std::dynamic_pointer_cast< const C05FunctionModLinRngd >( mod ) ) {
+   if( rm->function() == lf )
+    for( auto k = rm->range().first ; k < rm->range().second ; ++k )
+     idx.push_back( k );
+   }
+  else
+   if( auto sm =
+       std::dynamic_pointer_cast< const C05FunctionModLinSbst >( mod ) )
+    if( sm->function() == lf )
+     idx.assign( sm->subset().begin() , sm->subset().end() );
+
+  if( ! idx.empty() ) {
+   Subset slots;
+   v_dbl nc;
+   slots.reserve( idx.size() );
+   nc.reserve( idx.size() );
+   for( auto k : idx ) {
+    const auto var = static_cast< const ColVariable * >(
+					      lf->get_active_var( k ) );
+    if( ( var < v_y.data() ) || ( var >= v_y.data() + v_y.size() ) )
+     throw( std::logic_error( "CSPBlock::add_Modification: a variable of "
+			      "the Objective is not an indicator" ) );
+    slots.push_back( Index( var - v_y.data() ) );
+    nc.push_back( lf->get_coefficient( k ) );
+    }
+   // the physical representation only, the abstract one being changed
+   chg_costs( nc , std::move( slots ) , false , make_par( eNoBlck , chnl ) ,
+	      eDryRun );
+   }
+  }
+
+ Block::add_Modification( mod , chnl );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CSPBlock::chg_costs( MF_dbl_sp NCost , Range rng , ModParam issueMod ,
+			  ModParam issueAMod )
 {
  rng.second = std::min( rng.second , Index( get_number_values() ) );
  if( rng.second <= rng.first )  // nothing to change
@@ -2085,6 +2517,14 @@ void CSPBlock::chg_costs( MF_dbl_sp NCost , Range rng , ModParam issueMod )
  if( NCost.size() < rng.second - rng.first )
   throw( std::invalid_argument( "CSPBlock::chg_costs: the span is shorter "
 				"than the Range" ) );
+
+ if( ( f_structure != kNoStructure ) || ( AR & HasObj ) ) {
+  // the costs go somewhere else too, which the Subset version does
+  Subset nms( rng.second - rng.first );
+  std::iota( nms.begin() , nms.end() , rng.first );
+  chg_costs( NCost , std::move( nms ) , true , issueMod , issueAMod );
+  return;
+  }
  for( Index i = rng.first ; i < rng.second ; ++i )
   if( ! std::isfinite( NCost[ i - rng.first ] ) )
    throw( std::invalid_argument( "CSPBlock::chg_costs: cost " +
@@ -2108,7 +2548,7 @@ void CSPBlock::chg_costs( MF_dbl_sp NCost , Range rng , ModParam issueMod )
 /*--------------------------------------------------------------------------*/
 
 void CSPBlock::chg_costs( MF_dbl_sp NCost , Subset && nms , bool ordered ,
-			  ModParam issueMod )
+			  ModParam issueMod , ModParam issueAMod )
 {
  if( nms.empty() )  // nothing to change
   return;
@@ -2133,6 +2573,31 @@ void CSPBlock::chg_costs( MF_dbl_sp NCost , Subset && nms , bool ordered ,
     }
   if( ! any )
    return;  // nothing changes, avoid issuing the Modification
+
+  if( f_structure != kNoStructure ) {
+   // each cost to the slot of the sub-Block of the group of its variable,
+   // which changes its own representations; the slots of a sub-Block come
+   // in the order of the ones of the father
+   std::map< Index , std::pair< Subset , v_dbl > > sc;
+   for( Index k = 0 ; k < nms.size() ; ++k ) {
+    const auto i = slot_variable( nms[ k ] );
+    const auto g = Index( v_group[ i ] );
+    auto & [ loc , val ] = sc[ g ];
+    loc.push_back( group_Block( g ).v_universe.starts()[ v_local[ i ] ] +
+		   ( nms[ k ] - v_universe.starts()[ i ] ) );
+    val.push_back( nc[ k ] );
+    }
+   for( auto & [ g , lv ] : sc )
+    group_Block( g ).chg_costs( lv.second , std::move( lv.first ) , true ,
+				issueMod , issueAMod );
+   }
+  else
+   if( ( AR & HasObj ) && not_dry_run( issueAMod ) ) {
+    // the s-th term of the Objective is the indicator of the s-th slot
+    auto lf = static_cast< LinearFunction * >( f_obj.get_function() );
+    lf->modify_coefficients( LinearFunction::Vec_FunctionValue( nc ) ,
+			     Subset( nms ) , true , un_ModBlock( issueAMod ) );
+    }
   }
 
  if( issue_pmod( issueMod , CSPBlockMod::changes_of(
@@ -2147,6 +2612,7 @@ void CSPBlock::chg_costs( MF_dbl_sp NCost , Subset && nms , bool ordered ,
 void CSPBlock::chg_weights( MF_dbl_sp NWeight , Range rng ,
 			    ModParam issueMod )
 {
+ check_no_structure( "CSPBlock::chg_weights" );
  rng.second = std::min( rng.second , Index( get_number_constraints() ) );
  if( rng.second <= rng.first )  // nothing to change
   return;
@@ -2182,6 +2648,7 @@ void CSPBlock::chg_weights( MF_dbl_sp NWeight , Range rng ,
 void CSPBlock::chg_weights( MF_dbl_sp NWeight , Subset && nms , bool ordered ,
 			    ModParam issueMod )
 {
+ check_no_structure( "CSPBlock::chg_weights" );
  if( nms.empty() )  // nothing to change
   return;
  if( NWeight.size() < nms.size() )
@@ -2234,6 +2701,7 @@ Modification::ModConcern CSPBlock::set_active( Index k , bool active )
 
 void CSPBlock::chg_active( bool active , Range rng , ModParam issueMod )
 {
+ check_no_structure( "CSPBlock::chg_active" );
  rng.second = std::min( rng.second , Index( get_number_constraints() ) );
  if( rng.second <= rng.first )  // nothing to change
   return;
@@ -2260,6 +2728,7 @@ void CSPBlock::chg_active( bool active , Range rng , ModParam issueMod )
 void CSPBlock::chg_active( bool active , Subset && nms , bool ordered ,
 			   ModParam issueMod )
 {
+ check_no_structure( "CSPBlock::chg_active" );
  if( nms.empty() )  // nothing to change
   return;
  if( ! ordered )
@@ -2290,6 +2759,7 @@ void CSPBlock::add_constraints( v_int && kinds , v_v_int && scopes ,
 				v_v_int && params , v_dbl && weights ,
 				ModParam issueMod )
 {
+ check_no_structure( "CSPBlock::add_constraints" );
  if( kinds.empty() )  // nothing to add
   return;
  if( ( scopes.size() != kinds.size() ) || ( params.size() != kinds.size() ) )
@@ -2328,6 +2798,10 @@ void CSPBlock::add_constraints( v_int && kinds , v_v_int && scopes ,
 void CSPBlock::add_variables( v_v_int && universes , v_int && groups ,
 			      ModParam issueMod )
 {
+ check_no_structure( "CSPBlock::add_variables" );
+ if( ! v_y.empty() )
+  throw( std::logic_error( "CSPBlock::add_variables: the indicators "
+			   "cannot follow the change" ) );
  if( universes.empty() )  // nothing to add
   return;
  for( auto & u : universes ) {

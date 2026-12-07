@@ -22,6 +22,7 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -38,6 +39,8 @@
 #include "CSPBlock.h"
 #include "FakeSolver.h"
 #include "FlatZincCSPSolver.h"
+#include "FRealObjective.h"
+#include "LinearFunction.h"
 
 // the checks hold in every build type, Release included
 #undef NDEBUG
@@ -978,6 +981,18 @@ static void test_flatzinc_solver( void )
   assert( solver->compute() == Solver::kOK );
   assert( b.is_feasible( solver->get_solution() ) );
   b.set_search( {} );
+
+  // costs of the values are minimized, fractional ones too: of the two
+  // solutions, ( 2 , 4 , 1 , 3 ) and ( 3 , 1 , 4 , 2 ), the cheaper wins
+  std::vector< double > c = { 1.5 , 2.25 };
+  b.chg_costs( c , Block::Subset{ b.value_index( 0 , 2 ) ,
+				  b.value_index( 0 , 3 ) } );
+  assert( solver->compute() == Solver::kOK );
+  assert( ( solver->get_solution()[ 0 ] == 2 ) &&
+	  ( solver->get_ub() == 1.5 ) && ( solver->get_lb() == 1.5 ) );
+  c = { 0 , 0 };
+  b.chg_costs( c , Block::Subset{ b.value_index( 0 , 2 ) ,
+				  b.value_index( 0 , 3 ) } );
   }
 
  bsc->clear();
@@ -1047,6 +1062,160 @@ static void test_backend_process( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// true if the call throws std::logic_error, std::invalid_argument aside
+
+static bool refuses( const std::function< void( void ) > & call )
+{
+ try {
+  call();
+  }
+ catch( std::invalid_argument & ) {
+  return( false );
+  }
+ catch( std::logic_error & ) {
+  return( true );
+  }
+ return( false );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+static void test_structure( void )
+{
+ // two words crossing on a cell: s0 picks (a, b) among (1, 2) and (2, 1),
+ // s1 picks (b, c) among (1, 1) and (2, 3); s1 - a <= 5 ties a group 0 and
+ // a group 1 variable, and goes to the group of s1, which comes first
+ const v_int let = { 1 , 2 , 3 };
+ CSPBlock b;
+ b.load( { { 1 , 2 } , { 1 , 2 } , let , let , let } ,
+	 { CSPBlock::kExtension , CSPBlock::kExtension , CSPBlock::kLinear } ,
+	 { { 0 , 2 , 3 } , { 1 , 3 , 4 } , { 1 , 2 } } ,
+	 { { 1 , 1 , 2 , 2 , 2 , 1 } , { 1 , 1 , 1 , 2 , 2 , 3 } ,
+	   { 1 , -1 , CSPBlock::kLE , 5 } } );
+ std::vector< double > c = { 0 , 5 , 0 , 4 };
+ b.chg_costs( c , Block::Range( 0 , 4 ) );
+
+ SimpleConfiguration< int > dec( CSPBlock::kDecomposition );
+ SimpleConfiguration< int > unknown( 1 );
+ SimpleConfiguration< double > wrong( 2 );
+ assert( refuses( [ & ]() { b.set_structure( & dec ); } ) );  // no groups
+ b.set_variable_groups( { 0 , 1 , 0 , 0 , 1 } );
+ assert( throws( [ & ]() { b.set_structure( & unknown ); } ) );
+ assert( throws( [ & ]() { b.set_structure( & wrong ); } ) );
+ b.set_structure();  // nobody is choosing: nothing happens
+ assert( b.get_structure_type() == CSPBlock::kNoStructure );
+
+ b.set_structure( & dec );
+ assert( b.get_nested_Blocks().size() == 2 );
+ auto & s0 = *static_cast< CSPBlock * >( b.get_nested_Block( 0 ) );
+ auto & s1 = *static_cast< CSPBlock * >( b.get_nested_Block( 1 ) );
+ using Copy = std::tuple< Block::Index , Block::Index , Block::Index >;
+ assert( ( b.get_copies() == std::vector< Copy >{ { 1 , 3 , 2 } ,
+						  { 1 , 2 , 3 } } ) );
+ assert( ( s0.get_number_variables() == 3 ) &&
+	 ( s0.get_number_constraints() == 1 ) &&
+	 ( s1.get_number_variables() == 4 ) &&
+	 ( s1.get_number_constraints() == 2 ) );
+ const auto sc0 = s1.get_scopes()[ 0 ] , sc1 = s1.get_scopes()[ 1 ];
+ assert( ( v_int( sc0.begin() , sc0.end() ) == v_int{ 0 , 2 , 1 } ) &&
+	 ( v_int( sc1.begin() , sc1.end() ) == v_int{ 0 , 3 } ) );
+ // the costs of the own variables, 0 for the copies
+ assert( ( s0.get_costs()[ 1 ] == 5 ) && ( s1.get_costs()[ 1 ] == 4 ) &&
+	 std::all_of( s1.get_costs().begin() + 2 , s1.get_costs().end() ,
+		      []( double x ) { return( x == 0 ); } ) );
+ // what would change the structure is refused
+ assert( refuses( [ & ]() { b.set_variable_groups( { 0 , 0 , 0 , 0 , 0 } );
+   } ) );
+ assert( refuses( [ & ]() {
+  b.chg_domains( Block::Subset{ 0 } , { { 1 } } ); } ) );
+ assert( refuses( [ & ]() {
+  b.chg_active( false , Block::Range( 0 , 1 ) ); } ) );
+
+ b.generate_abstract_variables();
+ b.generate_abstract_constraints();
+ b.generate_objective();
+ assert( b.get_abstract_variables().empty() && b.get_indicators().empty() );
+ assert( ( s0.get_indicators().size() == 2 + 3 + 3 ) &&
+	 ( s1.get_indicators().size() == 2 + 3 + 3 + 3 ) );
+ assert( b.get_linking_constraints().size() == 3 + 3 );
+ assert( & b.var( 4 ) == & s1.get_abstract_variables()[ 1 ] );
+ assert( & b.indicator( 3 ) == & s1.get_indicators()[ 1 ] );
+ assert( refuses( [ & ]() { b.set_structure( & dec ); } ) );
+
+ // the two fills satisfy everything, a word not matching its cells does not
+ for( const v_int & a : { v_int{ 1 , 2 , 1 , 2 , 3 } ,
+			  v_int{ 2 , 1 , 2 , 1 , 1 } } ) {
+  b.set_abstract_solution( a );
+  assert( b.is_feasible( true ) &&
+	  b.is_feasible( std::span< const int >( a ) ) );
+  }
+ const v_int bad = { 1 , 1 , 1 , 2 , 1 };
+ b.set_abstract_solution( bad );
+ assert( ! b.is_feasible( true ) );
+ // a copy that differs from its original breaks the rows of the father
+ // for the two values
+ b.set_abstract_solution( v_int{ 1 , 2 , 1 , 2 , 3 } );
+ auto & y1 = s1.get_indicators();
+ const auto cb = s1.get_universes().starts()[ 2 ];  // the copy of b
+ s1.get_abstract_variables()[ 2 ].set_value( 1 );
+ y1[ cb + 1 ].set_value( 0 );
+ y1[ cb ].set_value( 1 );
+ assert( ! b.is_feasible( true ) );
+ auto & link = const_cast< std::vector< FRowConstraint > & >(
+					      b.get_linking_constraints() );
+ assert( std::count_if( link.begin() , link.end() , []( auto & r ) {
+  r.compute();
+  return( ! r.feasible() ); } ) == 2 );
+
+ // a change of the costs of the father goes to the sub-Block, its
+ // Objective included
+ FakeSolver fs;
+ s1.register_Solver( & fs );
+ const auto obj1 = static_cast< FRealObjective * >( s1.get_objective() );
+ auto lf1 = static_cast< LinearFunction * >( obj1->get_function() );
+ c = { 6 };
+ b.chg_costs( c , Block::Subset{ 3 } );
+ assert( ( b.get_costs()[ 3 ] == 6 ) && ( s1.get_costs()[ 1 ] == 6 ) &&
+	 ( lf1->get_coefficient( 1 ) == 6 ) );
+ // a change of the Objective of a sub-Block, as a LagBFunction does it,
+ // is one of its costs only, the father keeping the original ones
+ lf1->modify_coefficient( lf1->is_active( & y1[ cb + 2 ] ) , 1.5 );
+ assert( ( s1.get_costs()[ cb + 2 ] == 1.5 ) &&
+	 ( b.get_costs()[ b.value_index( 3 , 3 ) ] == 0 ) );
+ s1.unregister_Solver( & fs );
+
+ // the indicators of a CSPBlock without a structure, and its Objective
+ CSPBlock u;
+ u.load( { { 1 , 2 } , let } , { CSPBlock::kExtension } , { { 0 , 1 } } ,
+	 { { 1 , 3 , 2 , 1 } } );
+ c = { 2 , 7 };
+ u.chg_costs( c , Block::Range( 0 , 2 ) );
+ SimpleConfiguration< int > ind( 1 );
+ u.generate_abstract_variables( & ind );
+ u.generate_abstract_constraints();
+ u.generate_objective();
+ assert( u.get_indicators().size() == 2 + 3 );
+ u.set_abstract_solution( v_int{ 2 , 1 } );
+ assert( u.is_feasible( true ) && ( u.get_indicators()[ 1 ].get_value() == 1 )
+	 && ( u.get_indicators()[ 2 ].get_value() == 1 ) );
+ u.get_abstract_variables()[ 1 ].set_value( 3 );  // x and y disagree
+ assert( ! u.is_feasible( true ) );
+ const auto obju = static_cast< FRealObjective * >( u.get_objective() );
+ auto lfu = static_cast< LinearFunction * >( obju->get_function() );
+ c = { 3 };
+ u.chg_costs( c , Block::Range( 1 , 2 ) );
+ assert( lfu->get_coefficient( 1 ) == 3 );
+ assert( refuses( [ & ]() { u.add_variables( { let } ); } ) );
+
+ // a soft constraint has no place in the Objective
+ CSPBlock w;
+ w.load( { let , let } , { CSPBlock::kLinear } , { { 0 , 1 } } ,
+	 { { 1 , -1 , CSPBlock::kNE , 0 } } , { 2 } );
+ w.generate_abstract_variables( & ind );
+ assert( refuses( [ & ]() { w.generate_objective(); } ) );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -1059,6 +1228,7 @@ int main( void )
  test_modifications();
  test_changes();
  test_abstract();
+ test_structure();
  test_flatzinc_solver();
  test_backend_process();
 
