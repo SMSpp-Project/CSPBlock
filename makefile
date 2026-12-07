@@ -28,7 +28,8 @@
 # macros to be exported - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
 CSPBkOBJ = $(CSPBkSDR)/obj/CSPBlock.o \
-           $(CSPBkSDR)/obj/FlatZincCSPSolver.o
+           $(CSPBkSDR)/obj/FlatZincCSPSolver.o \
+           $(CSPBkSDR)/obj/TableCSPSolver.o
 
 CSPBkINC = -I$(CSPBkSDR)/include
 
@@ -48,7 +49,8 @@ endif
 
 CSPBkH   = $(CSPBkSDR)/include/CSPBlock.h \
            $(CSPBkSDR)/include/CSPGlobalConstraints.h \
-           $(CSPBkSDR)/include/FlatZincCSPSolver.h
+           $(CSPBkSDR)/include/FlatZincCSPSolver.h \
+           $(CSPBkSDR)/include/TableCSPSolver.h
 
 # the C++20 module [see makefile-mod of SMS++] - - - - - - - - - - - - - - -
 # the prefixes of the modules of the dependencies (e.g., UCBck) go in place
@@ -74,6 +76,11 @@ $(CSPBkSDR)/obj/CSPBlock.o: $(CSPBkSDR)/src/CSPBlock.cpp \
 $(CSPBkSDR)/obj/FlatZincCSPSolver.o: \
 	$(CSPBkSDR)/src/FlatZincCSPSolver.cpp $(CSPBkH) $(CSPBkSHIMH) $(SMS++OBJ)
 	$(CC) -c $(CSPBkSDR)/src/FlatZincCSPSolver.cpp -o $@ \
+	$(CSPBkINC) $(SMS++INC) $(SW)
+
+$(CSPBkSDR)/obj/TableCSPSolver.o: \
+	$(CSPBkSDR)/src/TableCSPSolver.cpp $(CSPBkH) $(SMS++OBJ)
+	$(CC) -c $(CSPBkSDR)/src/TableCSPSolver.cpp -o $@ \
 	$(CSPBkINC) $(SMS++INC) $(SW)
 
 $(CSPBkSHIM)/boost/process/v1/%.hpp: $(CSPBkSDR)/shim/boost_process_v1.hpp.in

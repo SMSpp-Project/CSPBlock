@@ -28,6 +28,7 @@
 module;
 
 #include "FlatZincCSPSolver.h"
+#include "TableCSPSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- MODULE PURVIEW -----------------------------*/
@@ -56,6 +57,9 @@ export namespace SMSpp_di_unipi_it {
 
  // FlatZincCSPSolver.h
  using SMSpp_di_unipi_it::FlatZincCSPSolver;
+
+ // TableCSPSolver.h
+ using SMSpp_di_unipi_it::TableCSPSolver;
 }
 
 /*--------------------------------------------------------------------------*/

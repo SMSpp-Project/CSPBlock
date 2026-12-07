@@ -130,7 +130,8 @@ smspp_keep_module(${modName})
 # Note: do not GLOB files here.
 target_sources(${modName} PRIVATE
         src/CSPBlock.cpp
-        src/FlatZincCSPSolver.cpp)
+        src/FlatZincCSPSolver.cpp
+        src/TableCSPSolver.cpp)
 
 # When using target_include_directories(), PUBLIC means that any targets
 # that link to this target also need that include directory.

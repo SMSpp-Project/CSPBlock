@@ -50,7 +50,10 @@ A `CSPBlock` is solved by `FlatZincCSPSolver`, which writes its FlatZinc as
 a MiniZinc model, runs the MiniZinc driver on it as a separate process with
 the backend chosen by its parameters (e.g., OR-Tools CP-SAT, Gecode or
 Chuffed) and reads the solution back; the costs of the values are the
-objective it minimizes.
+objective it minimizes. A `CSPBlock` one of whose tables covers all its
+variables, as the sub-`CSPBlock` of a slot of a crossword, is solved exactly
+also by `TableCSPSolver`, which goes through the tuples of that table and
+runs no process, so that a decomposition can call it at each iteration.
 
 
 ## Getting started

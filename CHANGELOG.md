@@ -61,6 +61,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decomposition; the costs of the father go to the sub-Block, while the
   other changes of a `CSPBlock` with a structure throw exception
 
+- `TableCSPSolver`, the exact Solver of a `CSPBlock` one of whose tables
+  covers all its variables, which goes through the tuples of that table and
+  keeps the feasible one of least objective value, soft constraints and
+  costs of the values included; it runs no process, and is the Solver of the
+  sub-`CSPBlock` of a slot in the Lagrangian decomposition of a crossword
+
 - `smspp_cwgen` (`tools/cwgen.cpp`), a generator of random crosswords with
   a planted fill, written as FlatZinc or netCDF, a table per slot from its
   index to its cells and the slots as the groups of the variables, which

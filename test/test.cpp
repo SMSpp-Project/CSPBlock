@@ -41,6 +41,7 @@
 #include "FlatZincCSPSolver.h"
 #include "FRealObjective.h"
 #include "LinearFunction.h"
+#include "TableCSPSolver.h"
 
 // the checks hold in every build type, Release included
 #undef NDEBUG
@@ -1217,6 +1218,68 @@ static void test_structure( void )
 
 /*--------------------------------------------------------------------------*/
 
+static void test_table_solver( void )
+{
+ // a slot s of 3 words (a, b): (1, 2), (2, 1) and (3, 3), with costs 5, 0
+ // and 2; a - b <= 0 is hard, and rules out the second, while a - b <= -1
+ // is soft of weight 4, and is violated by the third, which costs 6 then
+ const v_int let = { 1 , 2 , 3 };
+ CSPBlock b;
+ b.load( { { 1 , 2 , 3 } , let , let } ,
+	 { CSPBlock::kExtension , CSPBlock::kLinear , CSPBlock::kLinear } ,
+	 { { 0 , 1 , 2 } , { 1 , 2 } , { 1 , 2 } } ,
+	 { { 1 , 1 , 2 , 2 , 2 , 1 , 3 , 3 , 3 } ,
+	   { 1 , -1 , CSPBlock::kLE , 0 } , { 1 , -1 , CSPBlock::kLE , -1 } } ,
+	 { Inf< double >() , Inf< double >() , 4 } );
+ std::vector< double > c = { 5 , 0 , 2 };
+ b.chg_costs( c , Block::Range( 0 , 3 ) );
+
+ auto solver = Solver::new_Solver( "TableCSPSolver" );
+ assert( dynamic_cast< TableCSPSolver * >( solver ) );
+ auto & t = *static_cast< TableCSPSolver * >( solver );
+ b.register_Solver( solver );
+ assert( ( t.compute() == Solver::kOK ) && ( t.get_ub() == 5 ) &&
+	 ( t.get_lb() == 5 ) && ( t.get_solution() == v_int{ 1 , 1 , 2 } ) );
+
+ // a cheaper third word: a change of the costs is read, and the soft
+ // constraint is then worth violating
+ c = { 0.5 };
+ b.chg_costs( c , Block::Range( 2 , 3 ) );
+ assert( ( t.compute() == Solver::kOK ) && ( t.get_ub() == 4.5 ) &&
+	 ( t.get_solution() == v_int{ 3 , 3 , 3 } ) );
+
+ // the abstract representation gets the solution
+ b.generate_abstract_variables();
+ t.get_var_solution();
+
+ // no word fits once s can only take the second, which a - b <= 0 rules out
+ b.chg_domains( Block::Subset{ 0 } , { { 2 } } );
+ assert( ( t.compute() == Solver::kInfeasible ) && ( ! t.has_var_solution() )
+	 && refuses( [ & ]() { t.get_var_solution(); } ) );
+ b.unregister_Solver( solver , true );
+
+ // a tuple giving two values to a repeated variable is not an assignment,
+ // and a CSPBlock with no table over all its variables is an error
+ CSPBlock r;
+ r.load( { let , let } , { CSPBlock::kExtension , CSPBlock::kLinear } ,
+	 { { 0 , 1 , 1 } , { 0 , 1 } } ,
+	 { { 1 , 2 , 3 , 2 , 3 , 3 } , { 1 , 1 , CSPBlock::kLE , 6 } } );
+ TableCSPSolver tr;
+ r.register_Solver( & tr );
+ assert( ( tr.compute() == Solver::kOK ) &&
+	 ( tr.get_solution() == v_int{ 2 , 3 } ) );
+ r.unregister_Solver( & tr , false );
+ CSPBlock e;
+ e.load( { let , let } , { CSPBlock::kLinear } , { { 0 , 1 } } ,
+	 { { 1 , 1 , CSPBlock::kLE , 6 } } );
+ TableCSPSolver te;
+ e.register_Solver( & te );
+ assert( te.compute() == Solver::kError );
+ e.unregister_Solver( & te , false );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int main( void )
 {
  test_factory();
@@ -1229,6 +1292,7 @@ int main( void )
  test_changes();
  test_abstract();
  test_structure();
+ test_table_solver();
  test_flatzinc_solver();
  test_backend_process();
 

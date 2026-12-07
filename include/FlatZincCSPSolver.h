@@ -123,11 +123,10 @@ namespace SMSpp_di_unipi_it
  * one), the negative table and the element of an offset other than 1, which
  * print() writes as predicates that are not in FlatZinc. The annotations of
  * print() that MiniZinc does not know (universe, group, cost, weight) are
- * removed. The weight of a soft constraint and the costs of the values, but
- * for a linear objective in one variable, are thus lost: the backend
- * enforces a soft constraint as a hard one and looks for any feasible
- * solution. The hard constraint satisfaction problems, with at most a linear
- * objective in one variable, are what it solves exactly. */
+ * removed, the costs of the values being the objective added to the model
+ * [see above]. The weight of a soft constraint is thus lost: the backend
+ * enforces a soft constraint as a hard one. The hard problems, with their
+ * costs, are what it solves exactly. */
 
 class FlatZincCSPSolver : public Solver
 {
