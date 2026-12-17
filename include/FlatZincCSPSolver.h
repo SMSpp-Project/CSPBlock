@@ -56,6 +56,10 @@ namespace SMSpp_di_unipi_it
  * FlatZinc [see CSPBlock::print()], preceded by the few definitions that make
  * it a MiniZinc model (see below), to a temporary file, runs the MiniZinc
  * driver on it, and reads the values of the variables back from its output.
+ * MiniZinc and FlatZinc are those of [N. Nethercote, P.J. Stuckey,
+ * R. Becket, S. Brand, G.J. Duck, G. Tack, "MiniZinc: Towards a Standard CP
+ * Modelling Language", Principles and Practice of Constraint Programming -
+ * CP 2007, LNCS 4741, 529-543, 2007, doi:10.1007/978-3-540-74970-7_38].
  *
  * The backend is not fixed: the string parameter strFlatZincSolver is its
  * executable, i.e., "minizinc" (or a path to it), looked for on the PATH,
@@ -85,19 +89,34 @@ namespace SMSpp_di_unipi_it
  * reason or cannot be run. After kOK, kLowPrecision and kStopTime
  * get_solution() is the assignment found, if any, one value per variable,
  * which is_feasible() of the CSPBlock checks and get_objective_value()
- * evaluates; get_ub() is that value and get_lb() is it too after kOK, -INF
- * otherwise.
+ * evaluates; get_ub() is that value, and get_lb() is a lower bound after
+ * kOK (that value with integer costs, see below), -INF otherwise.
  *
  * Costs of the values that are not those of a linear objective in one
  * variable [see CSPBlock::print()] are minimized through an objective that
  * compute() adds to the model, the cost of the value of each variable with
  * costs picked by the position of its value in its universe. Since the
- * backends minimize integers, the costs are multiplied by cost_scale() and
- * rounded: integer costs are kept as they are, and then get_lb() is the
- * value of the solution, while for the others get_lb() is the rounded
- * optimum less the largest rounding error of each variable, a bound that
- * holds whatever the rounding, at most the number of the variables times
- * 0.5 / cost_scale() below the true optimum.
+ * backends minimize integers, the costs are multiplied by
+ * \f$ s = \f$ cost_scale() and rounded: the backend minimizes
+ * \f$ \sum_i \mathrm{rnd}( s\, c_{i,x_i} ) \f$, where \f$ c_{i,d} \f$ is
+ * the cost of the value \f$ d \f$ of the variable \f$ x_i \f$. With
+ * \f$ e_i = \max_d | s\, c_{i,d} - \mathrm{rnd}( s\, c_{i,d} ) | \leq 1/2
+ * \f$ the largest rounding error of \f$ x_i \f$ and \f$ \bar{x} \f$ the
+ * assignment returned with value \f$ \bar{z} \f$, after kOK
+ * \f[
+ *   \mathrm{get\_lb}() = \min\Bigl\{ \bar{z} \,,\,
+ *     \frac{1}{s} \Bigl( \sum_i \mathrm{rnd}( s\, c_{i,\bar{x}_i} )
+ *                       - \sum_i e_i \Bigr) \Bigr\} \;,
+ * \f]
+ * a bound whatever the rounding: \f$ \bar{x} \f$ minimizes the rounded
+ * costs, hence for any feasible \f$ x \f$
+ * \f$ s \sum_i c_{i,x_i} \geq \sum_i \mathrm{rnd}( s\, c_{i,x_i} ) -
+ * \sum_i e_i \geq \sum_i \mathrm{rnd}( s\, c_{i,\bar{x}_i} ) - \sum_i e_i
+ * \f$. By the same argument applied to \f$ \bar{x} \f$, the gap
+ * \f$ \bar{z} - \f$ get_lb() is at most
+ * \f$ 2 \sum_i e_i / s \leq n / s \f$, \f$ n \f$ being the number of the
+ * variables, and it is 0 for integer costs, for which \f$ s = 1 \f$ and
+ * \f$ e_i = 0 \f$.
  *
  * The solution is read through get_solution(), one value per variable, as
  * CSPBlock::is_feasible( std::span ) takes it; get_var_solution() also
@@ -356,11 +375,15 @@ class FlatZincCSPSolver : public Solver
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// the factor the costs are multiplied by before being rounded
- /** Returns the factor the costs of the values are multiplied by, and then
-  * rounded to integers, when flatzinc() writes them as the objective: 1 if
-  * they are integers whose largest absolute values, one per variable, sum to
-  * at most 2^30 (the width of the integers of the backends), otherwise the
-  * largest factor not above 10^6 that keeps that sum within 2^30. */
+ /** Returns the factor \f$ s \f$ the costs of the values are multiplied by,
+  * and then rounded to integers, when flatzinc() writes them as the
+  * objective. With \f$ M = \sum_i \max_d | c_{i,d} | \f$, the sum over the
+  * variables of their largest absolute cost, which bounds the objective,
+  * \f$ s = 1 \f$ if the costs are integers and \f$ M \leq 2^{30} \f$ (the
+  * width of the integers of the backends), otherwise
+  * \f$ s = \min\{ 10^6 , 2^{30} / M \} \f$ (and \f$ s = 1 \f$ if
+  * \f$ M = 0 \f$), so that the scaled objective fits in 30 bits and keeps
+  * at most 6 decimal digits of the costs [see the class]. */
 
  [[nodiscard]] double cost_scale( void ) const;
 

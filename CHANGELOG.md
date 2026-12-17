@@ -85,6 +85,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the Doxygen of `FlatZincCSPSolver` writes in LaTeX the factor
+  `cost_scale()` of the costs and the lower bound `get_lb()` that follows
+  from their rounding, with the argument that makes it a bound and the
+  gap from the value of the solution, at most the number of the variables
+  over the factor, and cites MiniZinc (Nethercote et al., CP 2007)
+
 - `FlatZincCSPSolver` minimizes the costs of the values that are not those
   of a linear objective in one variable, through an objective it adds to
   the model, instead of solving the satisfaction problem and returning
