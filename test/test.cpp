@@ -922,7 +922,8 @@ static std::string queens4( void )
 /*--------------------------------------------------------------------------*/
 /// FlatZincCSPSolver on the 4 queens: the parameters of BSPar.txt bite, and
 /// a Modification makes it solve again; the parts that run the backend are
-/// left out if it, or the solver it is asked for, is not installed
+/// left out if it is not installed, and the test fails if the driver is
+/// there and the solver it is asked for is not
 
 static void test_flatzinc_solver( void )
 {
@@ -946,15 +947,21 @@ static void test_flatzinc_solver( void )
  const auto & args =
   solver->get_vstr_par( FlatZincCSPSolver::vstrFlatZincArgs );
  assert( ( args.size() == 2 ) && ( args[ 0 ] == "--solver" ) &&
-	 ( args[ 1 ] == "com.google.ortools.sat" ) );
+	 ( args[ 1 ] == "cp-sat" ) );
  assert( solver->get_dbl_par( Solver::dblMaxTime ) == 60 );
 
- if( ! solver->backend_found() )
+ if( ! solver->driver_found() )
   std::cout << "FlatZincCSPSolver: the backend \""
 	    << solver->get_str_par( FlatZincCSPSolver::strFlatZincSolver )
-	    << "\" with the solver \"" << args[ 1 ]
 	    << "\" is not installed, the solve is left out" << std::endl;
  else {
+  // the driver is there: the solver it is asked for must be too
+  if( ! solver->backend_found() ) {
+   std::cerr << "FlatZincCSPSolver: the driver \""
+	     << solver->get_str_par( FlatZincCSPSolver::strFlatZincSolver )
+	     << "\" lists no solver \"" << args[ 1 ] << "\"" << std::endl;
+   assert( solver->backend_found() );
+   }
   assert( solver->compute() == Solver::kOK );
   assert( solver->has_var_solution() );
   assert( b.is_feasible( solver->get_solution() ) );

@@ -572,7 +572,7 @@ int FlatZincCSPSolver::run_backend( const std::string & fzn ,
   return( -1 );
 
  // the arguments: those of the backend, and the FlatZinc file last
- std::vector< std::string > args( FlatZincArgs );
+ auto args = backend_args();
  args.push_back( fzn );
  return( run( resolve( FlatZincSolver ) , args , MaxTime , out ) );
  }
@@ -692,20 +692,55 @@ void FlatZincCSPSolver::get_var_solution( Configuration * )
 
 /*--------------------------------------------------------------------------*/
 
+bool FlatZincCSPSolver::driver_found( void ) const
+{
+ return( ! resolve( FlatZincSolver ).empty() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 bool FlatZincCSPSolver::backend_found( void ) const
 {
- const auto exe = resolve( FlatZincSolver );
- if( exe.empty() )
+ if( ! driver_found() )
   return( false );
 
  // the solver that "--solver" asks for must be one the driver lists
- auto it = std::find( FlatZincArgs.begin() , FlatZincArgs.end() ,
-		      "--solver" );
- if( ( it == FlatZincArgs.end() ) || ( ++it == FlatZincArgs.end() ) )
+ const auto args = backend_args();
+ auto it = std::find( args.begin() , args.end() , "--solver" );
+ if( ( it == args.end() ) || ( ++it == args.end() ) )
   return( true );
- std::string out;
- return( ( run( exe , { "--solvers" } , 60 , out ) == 0 ) &&
-	 ( out.find( *it ) != std::string::npos ) );
+ return( f_listed.find( *it ) != std::string::npos );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< std::string > FlatZincCSPSolver::backend_args( void ) const
+{
+ std::vector< std::string > args( FlatZincArgs );
+ auto it = std::find( args.begin() , args.end() , "--solver" );
+ if( ( it == args.end() ) || ( ++it == args.end() ) )
+  return( args );
+
+ // what the driver lists, read once per executable
+ const auto exe = resolve( FlatZincSolver );
+ if( exe.empty() )
+  return( args );
+ if( exe != f_listed_by ) {
+  std::string out;
+  f_listed = ( run( exe , { "--solvers" } , 60 , out ) == 0 ) ? out : "";
+  f_listed_by = exe;
+  }
+
+ // the two names of CP-SAT, the one of MiniZinc 2.8.6 and later first
+ static const std::string cpsat[ 2 ] = { "cp-sat" , "com.google.ortools.sat" };
+ for( int i = 0 ; i < 2 ; ++i )
+  if( ( *it == cpsat[ i ] ) &&
+      ( f_listed.find( cpsat[ i ] ) == std::string::npos ) &&
+      ( f_listed.find( cpsat[ 1 - i ] ) != std::string::npos ) ) {
+   *it = cpsat[ 1 - i ];
+   break;
+   }
+ return( args );
  }
 
 /*--------------------------------------------------------------------------*/

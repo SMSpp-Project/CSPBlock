@@ -151,7 +151,7 @@ if [ "${#rest[@]}" -gt 0 ]; then
   echo "unknown argument: ${rest[0]}" >&2
   exit 2
 fi
-version=${version:-2.8.5}
+version=${version:-2.11.1}
 prefix=${prefix:-$HOME/.local/minizinc}
 
 case "$(uname)" in
@@ -176,10 +176,21 @@ case "$(uname)" in
   fi
   if version_differs "$prefix" "$version"; then
     echo "Installing the MiniZinc ${version} bundle in ${prefix}..."
-    bundle="MiniZincIDE-${version}-bundle-linux-x86_64"
     base="https://github.com/MiniZinc/MiniZincIDE/releases/download"
     tmp="$(mktemp -d)"
-    curl -fsSL "${base}/${version}/${bundle}.tgz" -o "${tmp}/bundle.tgz"
+    # the bundle is named by the target from 2.10.1 on, by the platform
+    # before
+    for bundle in "MiniZincIDE-${version}-x86_64-linux-gnu" \
+                  "MiniZincIDE-${version}-bundle-linux-x86_64" ""; do
+      if [ -z "$bundle" ]; then
+        echo "No bundle of MiniZinc ${version}." >&2
+        exit 1
+      fi
+      if curl -fsSL "${base}/${version}/${bundle}.tgz" \
+              -o "${tmp}/bundle.tgz"; then
+        break
+      fi
+    done
     set_aside "$prefix"
     mkdir -p "$prefix"
     tar -xzf "${tmp}/bundle.tgz" -C "$prefix" --strip-components=1
@@ -204,5 +215,5 @@ echo "    export PATH=\"${bindir}:\$PATH\""
 echo
 echo "The backends, for the FlatZincCSPSolver parameters, are:"
 echo "    strFlatZincSolver minizinc"
-echo "    vstrFlatZincArgs  2 --solver com.google.ortools.sat"
+echo "    vstrFlatZincArgs  2 --solver cp-sat"
 echo "    (or org.gecode.gecode, or org.chuffed.chuffed)"

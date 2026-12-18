@@ -393,8 +393,14 @@ int main( int argc , char ** argv )
   for( auto s : b.get_registered_solvers() ) {
    const std::string & name = s->classname();
    auto fz = dynamic_cast< FlatZincCSPSolver * >( s );
-   if( fz && ( ! fz->backend_found() ) ) {
+   if( fz && ( ! fz->driver_found() ) ) {
     slog << ", " << name << " left out (no backend)";
+    continue;
+    }
+   // the driver is there, and the solver it is asked for is not
+   if( fz && ( ! fz->backend_found() ) ) {
+    slog << ", " << name << " FAILED (its solver is not installed)";
+    solved = false;
     continue;
     }
    const int status = s->compute();

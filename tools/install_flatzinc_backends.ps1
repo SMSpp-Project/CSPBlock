@@ -22,7 +22,7 @@
 # --------------------------------------------------------------------------- #
 param(
     [string]$Prefix = "C:\minizinc",
-    [string]$Version = "2.8.5",
+    [string]$Version = "2.11.1",
     [int]$Jobs = 0,
     [string]$EnvFile = "",
     [string]$Backend = ""
@@ -109,8 +109,21 @@ if (Test-VersionDiffers -Root $Prefix -Version $Version) {
     Set-Aside -Root $Prefix
     try {
         $setup = Join-Path $env:TEMP "minizinc-setup.exe"
-        $exe = "MiniZincIDE-$Version-bundled-setup-win64.exe"
-        Invoke-WebRequest -UseBasicParsing -OutFile $setup -Uri "https://github.com/MiniZinc/MiniZincIDE/releases/download/$Version/$exe"
+        # the installer is named by the target from 2.10.1 on, by the
+        # platform before
+        $base = "https://github.com/MiniZinc/MiniZincIDE/releases/download"
+        $got = $false
+        foreach ($exe in "MiniZincIDE-$Version-x86_64-windows-setup.exe",
+                         "MiniZincIDE-$Version-bundled-setup-win64.exe") {
+            try {
+                Invoke-WebRequest -UseBasicParsing -OutFile $setup `
+                    -Uri "$base/$Version/$exe"
+                $got = $true
+                break
+            } catch {
+            }
+        }
+        if (-not $got) { throw "no installer of MiniZinc $Version" }
         $p = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=`"$Prefix`""
         Remove-Item $setup
         if ($p.ExitCode -ne 0) { throw "the MiniZinc installer exited with code $($p.ExitCode)" }
@@ -127,5 +140,5 @@ Write-Env MINIZINC_ROOT $Prefix
 Write-Env BINDIR $Prefix
 Write-Host "The backends, for the FlatZincCSPSolver parameters, are:"
 Write-Host "    strFlatZincSolver minizinc"
-Write-Host "    vstrFlatZincArgs  2 --solver com.google.ortools.sat"
+Write-Host "    vstrFlatZincArgs  2 --solver cp-sat"
 Write-Host "    (or org.gecode.gecode, or org.chuffed.chuffed)"
