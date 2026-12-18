@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FlatZincCSPSolver::driver_found()`, true if the executable of
+  `strFlatZincSolver` is installed, and `FlatZincCSPSolver::backend_args()`,
+  the arguments passed to the backend
+
 - initial module skeleton generated from ModuleTemplate
 
 - `CSPBlock`, the :Block of the constraint satisfaction problems of
@@ -84,6 +88,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instance asks
 
 ### Changed
+
+- the CP-SAT of OR-Tools is asked for as `cp-sat`, its name in the bundle
+  of MiniZinc from 2.8.6 on, in `test/FlatZincCfg.txt`, the Doxygen and the
+  installers, and `FlatZincCSPSolver` passes either `cp-sat` or
+  `com.google.ortools.sat` to the driver as the name that the driver lists
+  with `--solvers`, so that a configuration works with every MiniZinc;
+  `tools/install_flatzinc_backends.sh` and `.ps1` install the latest release
+  of MiniZinc (2.11.1 when the latest cannot be read), whose files are named
+  by the target from 2.10.1 on, in place of 2.8.5
+
+- the unit test and the battery fail, instead of leaving the backend out,
+  when the driver of `FlatZincCSPSolver` is installed and the solver that
+  it is asked for is not, as happened with `com.google.ortools.sat` and the
+  MiniZinc of Homebrew
 
 - the Doxygen of `FlatZincCSPSolver` writes in LaTeX the factor
   `cost_scale()` of the costs and the lower bound `get_lb()` that follows

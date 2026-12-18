@@ -41,7 +41,7 @@ strFlatZincSolver minizinc  # the executable of the backend, on the PATH
 1  # number of vector-of-string parameters
 
 # now all the vector-of-string parameters
-vstrFlatZincArgs 2 --solver com.google.ortools.sat  # CP-SAT
+vstrFlatZincArgs 2 --solver cp-sat  # CP-SAT
 
 # pointer to the "extra" Configuration
 *  # [none]

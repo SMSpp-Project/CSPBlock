@@ -27,6 +27,7 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -64,11 +65,13 @@ namespace SMSpp_di_unipi_it
  * The backend is not fixed: the string parameter strFlatZincSolver is its
  * executable, i.e., "minizinc" (or a path to it), looked for on the PATH,
  * and the vector-of-string parameter vstrFlatZincArgs is its arguments, each
- * an entry (e.g., [ "--solver" , "com.google.ortools.sat" ] for the CP-SAT
- * of OR-Tools, "org.gecode.gecode" for Gecode, "org.chuffed.chuffed" for
- * Chuffed, the identifiers that do not change from a version of MiniZinc to
- * another); the command run is the executable, the arguments, and the path
- * of the model last. The executable has no
+ * an entry (e.g., [ "--solver" , "cp-sat" ] for the CP-SAT of OR-Tools,
+ * "org.gecode.gecode" for Gecode, "org.chuffed.chuffed" for Chuffed); the
+ * command run is the executable, the arguments, and the path of the model
+ * last. The CP-SAT of the bundle of MiniZinc is "cp-sat" from MiniZinc
+ * 2.8.6 on, and "com.google.ortools.sat" before: either name is taken, and
+ * passed to the driver as the one it lists [see backend_args()]. The
+ * executable has no
  * default in the code, and it is given by a configuration file: compute()
  * throws if strFlatZincSolver is empty, and returns kError if it is not
  * found. The arguments are an entry each, rather than one string, because a
@@ -326,15 +329,33 @@ class FlatZincCSPSolver : public Solver
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// true if the backend of strFlatZincSolver is installed
+ /// true if the executable of strFlatZincSolver is installed
  /** Returns true if strFlatZincSolver is not empty and is found and
-  * executable, on the PATH if it has no directory and as a path otherwise,
-  * and if the solver that vstrFlatZincArgs asks for by "--solver <tag>", if
-  * any, is among those that the driver lists with "--solvers"; a test
-  * checks it to skip a backend that is not installed. compute() looks only
-  * for the executable, since the driver reports a missing solver itself. */
+  * executable, on the PATH if it has no directory and as a path otherwise;
+  * a test checks it to skip a backend that is not installed. */
+
+ [[nodiscard]] bool driver_found( void ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// true if the backend of strFlatZincSolver is installed
+ /** Returns true if driver_found() and if the solver that vstrFlatZincArgs
+  * asks for by "--solver <tag>", if any, is among those that the driver
+  * lists with "--solvers" (by either name of CP-SAT [see backend_args()]);
+  * a test checks it to fail when the driver is there and the solver is not.
+  * compute() looks only for the executable, since the driver reports a
+  * missing solver itself. */
 
  [[nodiscard]] bool backend_found( void ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the arguments passed to the backend
+ /** Returns vstrFlatZincArgs, with the solver that "--solver <tag>" asks
+  * for, if it is "cp-sat" or "com.google.ortools.sat", replaced by the
+  * other name when the driver lists only that one with "--solvers", as the
+  * CP-SAT of the bundle of MiniZinc changed its name in MiniZinc 2.8.6; the
+  * list is read once per executable. */
+
+ [[nodiscard]] std::vector< std::string > backend_args( void ) const;
 
 /*---------------------- PROTECTED PART OF THE CLASS -----------------------*/
 
@@ -394,6 +415,10 @@ class FlatZincCSPSolver : public Solver
  std::string FlatZincSolver;   ///< the parameter strFlatZincSolver
 
  std::vector< std::string > FlatZincArgs;  ///< the parameter vstrFlatZincArgs
+
+ mutable std::filesystem::path f_listed_by;  ///< the driver of f_listed
+
+ mutable std::string f_listed;  ///< what f_listed_by lists with "--solvers"
 
  double MaxTime = Inf< double >();  ///< the time limit of compute() (s)
 
