@@ -17,6 +17,9 @@ smspp_keep_modules()
 add_executable(cwgen cwgen.cpp)
 set_target_properties(cwgen PROPERTIES OUTPUT_NAME smspp_cwgen)
 target_link_libraries(cwgen PRIVATE SMS++::CSPBlock)
+# the DLLs next to it, so that its test and the batteries of tests/CSPBlock
+# that run it from the build tree start it on Windows
+smspp_copy_runtime(cwgen)
 
 include(GNUInstallDirs)
 install(TARGETS cwgen

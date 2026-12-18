@@ -140,6 +140,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `smspp_cwgen` has its DLLs copied next to it in the build tree, so that
+  its test `cwgen_seed` and the battery `batch-structure` of
+  `tests/CSPBlock`, which run it from there, start it on Windows
+
 - `FlatZincCSPSolver` runs its backend by Boost.Process instead of
   `fork()`, `execvp()` and `waitpid()`, and writes its temporary files by
   the standard library, so that the module builds with MSVC: the backend is
