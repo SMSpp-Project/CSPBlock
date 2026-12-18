@@ -16,6 +16,11 @@
 #    minizinc (BINDIR) into the -EnvFile, and does not change the PATH,       #
 #    which INSTALL.ps1 does from the -EnvFile.                                #
 #                                                                             #
+#    The version is 2.8.5 (-Version for another one), not the latest: it is   #
+#    the last bundle that names OR-Tools CP-SAT com.google.ortools.sat, the   #
+#    name that the configurations of FlatZincCSPSolver give, while from 2.8.6 #
+#    on it is cp-sat.                                                         #
+#                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
 #                             Universita' di Pisa                             #

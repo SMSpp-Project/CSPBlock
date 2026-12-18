@@ -154,6 +154,10 @@ if [ "${#rest[@]}" -gt 0 ]; then
   echo "unknown argument: ${rest[0]}" >&2
   exit 2
 fi
+# 2.8.5, not the latest: it is the last bundle that names OR-Tools CP-SAT
+# com.google.ortools.sat, the name that the configurations of
+# FlatZincCSPSolver give, while from 2.8.6 on it is cp-sat (as in the cask of
+# Homebrew, which is always the latest)
 version=${version:-2.8.5}
 prefix=${prefix:-$HOME/.local/minizinc}
 
