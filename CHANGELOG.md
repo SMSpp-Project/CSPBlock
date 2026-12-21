@@ -89,6 +89,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `tools/install_flatzinc_backends.sh` and `.ps1` take the latest MiniZinc at
+  run time, and the fallback of its record of `deps.tsv` of the umbrella when
+  the latest cannot be read, in place of the version written in them
+
 - the CP-SAT of OR-Tools is asked for as `cp-sat`, its name in the bundle
   of MiniZinc from 2.8.6 on, in `test/FlatZincCfg.txt`, the Doxygen and the
   installers, and `FlatZincCSPSolver` passes either `cp-sat` or
