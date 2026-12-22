@@ -67,7 +67,8 @@ namespace SMSpp_di_unipi_it
  *
  * compute() returns kOK with the solution, kInfeasible if no tuple is
  * feasible, and kError if no table covers the variables; after kOK
- * get_ub() and get_lb() are the value of the solution, which get_solution()
+ * get_ub() and get_lb() are the value of the solution (after kInfeasible
+ * get_lb() is +INF), which get_solution()
  * gives, one value per variable, and get_var_solution() writes into the
  * abstract representation of the CSPBlock [see
  * CSPBlock::set_abstract_solution()]. The TableCSPSolver reads the
@@ -103,9 +104,12 @@ class TableCSPSolver : public Solver
  int compute( bool changedvars = true ) override;
 
 /*---------------------- METHODS FOR READING RESULTS -----------------------*/
- /// the value of the solution after kOK, -INF otherwise
+ /// the value of the solution after kOK, +INF after kInfeasible, -INF
+ /// otherwise
 
  [[nodiscard]] OFValue get_lb( void ) override {
+  if( f_status == kInfeasible )
+   return( Inf< OFValue >() );
   return( f_has_sol ? OFValue( f_value ) : -Inf< OFValue >() );
   }
 

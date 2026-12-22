@@ -1271,6 +1271,7 @@ static void test_table_solver( void )
  // no word fits once s can only take the second, which a - b <= 0 rules out
  b.chg_domains( Block::Subset{ 0 } , { { 2 } } );
  assert( ( t.compute() == Solver::kInfeasible ) && ( ! t.has_var_solution() )
+	 && ( t.get_lb() == Inf< Solver::OFValue >() )
 	 && refuses( [ & ]() { t.get_var_solution(); } ) );
  b.unregister_Solver( solver , true );
 

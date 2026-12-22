@@ -93,7 +93,8 @@ namespace SMSpp_di_unipi_it
  * get_solution() is the assignment found, if any, one value per variable,
  * which is_feasible() of the CSPBlock checks and get_objective_value()
  * evaluates; get_ub() is that value, and get_lb() is a lower bound after
- * kOK (that value with integer costs, see below), -INF otherwise.
+ * kOK (that value with integer costs, see below), +INF after kInfeasible,
+ * -INF otherwise.
  *
  * Costs of the values that are not those of a linear objective in one
  * variable [see CSPBlock::print()] are minimized through an objective that
@@ -292,9 +293,12 @@ class FlatZincCSPSolver : public Solver
  int compute( bool changedvars = true ) override;
 
 /*---------------------- METHODS FOR READING RESULTS -----------------------*/
- /// the lower bound: the value of the solution if complete, -INF otherwise
+ /// the lower bound: +INF after kInfeasible, the value of the solution if
+ /// complete, -INF otherwise
 
  [[nodiscard]] OFValue get_lb( void ) override {
+  if( f_status == kInfeasible )
+   return( Inf< OFValue >() );
   return( f_complete && f_has_sol ? OFValue( f_lb ) : -Inf< OFValue >() );
   }
 

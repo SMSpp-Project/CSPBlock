@@ -144,6 +144,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `FlatZincCSPSolver::get_lb()` and `TableCSPSolver::get_lb()` give +INF
+  after `kInfeasible`, as `Solver::get_lb()` asks, in place of -INF
+
 - `smspp_cwgen` has its DLLs copied next to it in the build tree, so that
   its test `cwgen_seed` and the battery `batch-structure` of
   `tests/CSPBlock`, which run it from there, start it on Windows
