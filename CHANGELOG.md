@@ -144,6 +144,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `FlatZincCSPSolver` keeps in view the `get_*_par()` by name, which those
+  by index it redefines hid when it is the static type of the call
+
 - `FlatZincCSPSolver::get_lb()` and `TableCSPSolver::get_lb()` give +INF
   after `kInfeasible`, as `Solver::get_lb()` asks, in place of -INF
 

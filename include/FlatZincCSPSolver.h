@@ -178,6 +178,9 @@ class FlatZincCSPSolver : public Solver
  void set_par( idx_type par , double value ) override;
 
  using Solver::set_par;  // keep the other set_par() visible
+ using Solver::get_dbl_par;
+ using Solver::get_str_par;
+ using Solver::get_vstr_par;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// returns the double parameters, dblMaxTime included
