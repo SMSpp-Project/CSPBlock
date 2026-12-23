@@ -1192,6 +1192,18 @@ void CSPBlock::check_no_structure( const char * method ) const
 
 /*--------------------------------------------------------------------------*/
 
+void CSPBlock::check_soft( const char * method , Index k , bool active ,
+			   double weight ) const
+{
+ // the weight of a soft constraint has no place in the Objective
+ if( ( AR & HasObj ) && active && ( weight != Inf< double >() ) )
+  throw( std::logic_error( std::string( method ) + ": the soft constraint " +
+			   std::to_string( k ) + " cannot be active once the "
+			   "Objective is generated" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void CSPBlock::guts_of_destructor( void )
 {
  // the Constraint go before the ColVariable they are active in, and are told
@@ -2636,6 +2648,9 @@ void CSPBlock::chg_weights( MF_dbl_sp NWeight , Range rng ,
 				"shorter than the Range" ) );
  v_dbl nw( NWeight.begin() , NWeight.begin() + nms.size() );
  check_weights( nw );
+ for( Index k = 0 ; k < nms.size() ; ++k )
+  check_soft( "CSPBlock::chg_weights" , nms[ k ] , v_active[ nms[ k ] ] ,
+	      nw[ k ] );
 
  auto c = CSPBlockMod::changes_of( CSPBlockMod::eChgWeight );
  if( not_dry_run( issueMod ) ) {
@@ -2673,6 +2688,9 @@ void CSPBlock::chg_weights( MF_dbl_sp NWeight , Subset && nms , bool ordered ,
  check_subset( nms , get_number_constraints() , "CSPBlock::chg_weights" ,
 	       "constraint" );
  check_weights( nw );
+ for( Index k = 0 ; k < nms.size() ; ++k )
+  check_soft( "CSPBlock::chg_weights" , nms[ k ] , v_active[ nms[ k ] ] ,
+	      nw[ k ] );
 
  auto c = CSPBlockMod::changes_of( CSPBlockMod::eChgWeight );
  if( not_dry_run( issueMod ) ) {
@@ -2718,6 +2736,8 @@ void CSPBlock::chg_active( bool active , Range rng , ModParam issueMod )
  rng.second = std::min( rng.second , Index( get_number_constraints() ) );
  if( rng.second <= rng.first )  // nothing to change
   return;
+ for( Index k = rng.first ; k < rng.second ; ++k )
+  check_soft( "CSPBlock::chg_active" , k , active , v_weights[ k ] );
 
  auto c = CSPBlockMod::changes_of( CSPBlockMod::eChgActive );
  if( not_dry_run( issueMod ) ) {
@@ -2748,6 +2768,8 @@ void CSPBlock::chg_active( bool active , Subset && nms , bool ordered ,
   std::sort( nms.begin() , nms.end() );
  check_subset( nms , get_number_constraints() , "CSPBlock::chg_active" ,
 	       "constraint" );
+ for( auto k : nms )
+  check_soft( "CSPBlock::chg_active" , k , active , v_weights[ k ] );
 
  auto c = CSPBlockMod::changes_of( CSPBlockMod::eChgActive );
  if( not_dry_run( issueMod ) ) {
@@ -2786,6 +2808,9 @@ void CSPBlock::add_constraints( v_int && kinds , v_v_int && scopes ,
  for( Index c = 0 ; c < kinds.size() ; ++c )
   check_constraint( kinds[ c ] , scopes[ c ] , params[ c ] );
  check_weights( weights );
+ for( Index c = 0 ; c < kinds.size() ; ++c )
+  check_soft( "CSPBlock::add_constraints" , get_number_constraints() + c ,
+	      true , weights[ c ] );
 
  const Range rng( get_number_constraints() ,
 		  get_number_constraints() + kinds.size() );

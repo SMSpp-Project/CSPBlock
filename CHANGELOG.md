@@ -144,6 +144,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- once the abstract Objective is generated, `CSPBlock::chg_active()`,
+  `chg_weights()` and `add_constraints()` refuse, by `std::logic_error`
+  and changing nothing, to make an active soft constraint, whose weight has
+  no place in the Objective, so that the Objective and the costs of the
+  physical representation do not part in silence
+
 - `FlatZincCSPSolver` keeps in view the `get_*_par()` by name, which those
   by index it redefines hid when it is the static type of the call
 

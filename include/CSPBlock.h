@@ -459,9 +459,11 @@ class CSPBlock : public Block
   * being only in the physical representation [see get_objective_value()].
   * With them, it builds the FRealObjective \f$\min \sum_s c_s y_s\f$, the
   * s-th term being the indicator of the s-th slot; an active soft
-  * constraint, whose weight is not in it, throws exception. With a
-  * structure the terms are those of the sub-Block, and the Objective of the
-  * father has none. */
+  * constraint, whose weight is not in it, throws exception, and once the
+  * Objective is there the changes that would make one are refused [see
+  * chg_active(), chg_weights() and add_constraints()]. With a structure the
+  * terms are those of the sub-Block, and the Objective of the father has
+  * none. */
 
  void generate_objective( Configuration * objc = nullptr ) override;
 
@@ -855,7 +857,9 @@ class CSPBlock : public Block
   * constraints, and it says that the feasible region shrinks if a
   * constraint turns hard and that it grows if one turns soft. An exception
   * is thrown if \p NWeight is shorter than \p rng or a weight is wrong
-  * [see load()]. */
+  * [see load()], and std::logic_error, nothing changing, if the abstract
+  * Objective is there [see generate_objective()] and an active constraint
+  * would get a finite weight. */
 
  void chg_weights( MF_dbl_sp NWeight , Range rng = INFRange ,
 		   ModParam issueMod = eNoBlck );
@@ -875,7 +879,10 @@ class CSPBlock : public Block
   * and inactive otherwise. The CSPBlockRngdMod issued has type eChgActive
   * and the Range of the constraints, and it says what does change: the
   * feasible region shrinks (grows) if a hard constraint turns active
-  * (inactive), the objective may go up (down) if a soft one does. */
+  * (inactive), the objective may go up (down) if a soft one does. If the
+  * abstract Objective is there [see generate_objective()],
+  * std::logic_error is thrown, nothing changing, when a soft constraint
+  * would turn active. */
 
  void chg_active( bool active , Range rng = INFRange ,
 		  ModParam issueMod = eNoBlck );
@@ -896,7 +903,8 @@ class CSPBlock : public Block
   * the weights in \p weights, all hard if it is empty [see load()]. The
   * CSPBlockRngdMod issued has type eAddConstraints and the Range of the
   * indices of the new constraints. An exception is thrown, and nothing is
-  * added, if any of them is wrong. */
+  * added, if any of them is wrong, and std::logic_error if the abstract
+  * Objective is there [see generate_objective()] and a weight is finite. */
 
  void add_constraints( v_int && kinds , v_v_int && scopes ,
 		       v_v_int && params , v_dbl && weights = {} ,
@@ -995,6 +1003,13 @@ class CSPBlock : public Block
  /// changes the activity of the k-th constraint, returning what changes
 
  Modification::ModConcern set_active( Index k , bool active );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// throws, from \p method, if the k-th constraint would be active and
+ /// soft, with \p weight, once the abstract Objective is there
+
+ void check_soft( const char * method , Index k , bool active ,
+		  double weight ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// throws exception, from \p method, if the CSPBlock has a structure

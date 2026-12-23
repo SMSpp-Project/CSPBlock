@@ -1225,6 +1225,60 @@ static void test_structure( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the five setters that would make an active soft constraint, accepted
+/// before generate_objective() and refused after it
+
+static void test_soft_refusal( void )
+{
+ const auto inf = Inf< double >();
+ const v_int let = { 1 , 2 , 3 };
+ CSPBlock b;
+ b.load( { let , let } , { CSPBlock::kLinear , CSPBlock::kLinear } ,
+	 { { 0 , 1 } , { 0 , 1 } } ,
+	 { { 1 , -1 , CSPBlock::kNE , 0 } , { 1 , 1 , CSPBlock::kLE , 5 } } ,
+	 { 2 , inf } );
+ b.chg_active( false , Block::Subset{ 0 } );
+ SimpleConfiguration< int > ind( 1 );
+ b.generate_abstract_variables( & ind );
+ b.generate_abstract_constraints();
+
+ // before the Objective, each of them goes through, and is undone
+ std::vector< double > w = { 3 };
+ b.chg_active( true , Block::Range( 0 , 1 ) );
+ b.chg_active( false , Block::Subset{ 0 } );
+ b.chg_active( true , Block::Subset{ 0 } );
+ b.chg_active( false , Block::Range( 0 , 1 ) );
+ b.chg_weights( w , Block::Range( 1 , 2 ) );
+ w = { inf };
+ b.chg_weights( w , Block::Subset{ 1 } );
+ w = { 3 };
+ b.chg_weights( w , Block::Subset{ 1 } );
+ w = { inf };
+ b.chg_weights( w , Block::Range( 1 , 2 ) );
+ assert( b.is_active( 1 ) && b.is_hard( 1 ) && ( ! b.is_active( 0 ) ) );
+
+ b.generate_objective();
+ w = { 3 };
+ assert( refuses( [ & ]() { b.chg_active( true , Block::Range( 0 , 1 ) ); }
+		  ) );
+ assert( refuses( [ & ]() { b.chg_active( true , Block::Subset{ 0 } ); } ) );
+ assert( refuses( [ & ]() { b.chg_weights( w , Block::Range( 1 , 2 ) ); } ) );
+ assert( refuses( [ & ]() { b.chg_weights( w , Block::Subset{ 1 } ); } ) );
+ assert( refuses( [ & ]() {
+  b.add_constraints( { CSPBlock::kAllDifferent } , { { 0 , 1 } } , { {} } ,
+		     { 3 } ); } ) );
+ assert( ( ! b.is_active( 0 ) ) && b.is_hard( 1 ) &&
+	 ( b.get_number_constraints() == 2 ) );
+
+ // what keeps the active constraints hard still goes through
+ b.chg_weights( w , Block::Subset{ 0 } );  // inactive
+ b.chg_active( false , Block::Subset{ 1 } );
+ b.chg_active( true , Block::Subset{ 1 } );
+ b.add_constraints( { CSPBlock::kAllDifferent } , { { 0 , 1 } } , { {} } );
+ assert( ( b.get_number_constraints() == 3 ) && b.is_hard( 2 ) );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 static void test_table_solver( void )
 {
@@ -1310,6 +1364,7 @@ int main( void )
  test_changes();
  test_abstract();
  test_structure();
+ test_soft_refusal();
  test_table_solver();
  test_flatzinc_solver();
  test_backend_process();
