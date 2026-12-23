@@ -661,11 +661,14 @@ int FlatZincCSPSolver::compute( bool changedvars )
   f_status = kCutOff;
   }
  else
-  // terminated at the time limit, or stopped by it, unproven
+  // terminated at the time limit, or stopped by it: with a solution not
+  // proven optimal, or with none and =====UNKNOWN=====, as a backend that
+  // its time limit stops prints
   if( ( rc == 1 ) ||
       ( ( MaxTime < Inf< double >() ) && ( el >= 0.95 * MaxTime ) &&
-	( ! f_complete ) && ( f_status != kInfeasible ) &&
-	( ! f_refuted ) ) ) {
+	( ( f_status == kLowPrecision ) ||
+	  ( ( f_status == kError ) &&
+	    ( out.find( "=====UNKNOWN=====" ) != std::string::npos ) ) ) ) ) {
    f_complete = false;
    if( ( f_status != kInfeasible ) && ( ! f_refuted ) )
     f_status = kStopTime;

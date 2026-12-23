@@ -1142,10 +1142,13 @@ static std::vector< double > state( CSPBlock & b )
 /*--------------------------------------------------------------------------*/
 /// state(), and the domain beneath the view
 
-static std::vector< double > state_view( ViewCSPBlock & b )
+static std::vector< double > state_view( CSPBlock & b )
 {
+ // the domain beneath the view of any CSPBlock, a sub-Block included,
+ // through the member that ViewCSPBlock makes public
+ const auto & base = b.*( & ViewCSPBlock::v_base );
  auto st = state( b );
- st.insert( st.end() , b.v_base.begin() , b.v_base.end() );
+ st.insert( st.end() , base.begin() , base.end() );
  return( st );
  }
 
@@ -1280,11 +1283,12 @@ static void test_nested_undo( void )
 /// leaves [see check_view()], which an unfixing from outside of a fixing
 /// that the CSPBlock made does not keep
 
-static void invariant( ViewCSPBlock & b , bool view = true )
+static void invariant( CSPBlock & b , bool view = true )
 {
  const auto & st = b.get_universes().starts();
+ const auto adom = & ViewCSPBlock::abstract_domain;
  for( Block::Index i = 0 ; i < b.get_number_variables() ; ++i ) {
-  const auto f = b.abstract_domain( i );
+  const auto f = ( b.*adom )( i );
   assert( std::equal( f.begin() , f.end() ,
 		      b.get_domain_mask().begin() + st[ i ] ) );
   }
@@ -1495,6 +1499,55 @@ static void test_sequences( void )
   assert( state_view( c ) == s0 );
   invariant( c );
   }
+
+ // a branching that leaves the domain as it is still makes it the domain
+ // beneath the view, so that an unfixing from outside keeps it
+ {
+  ViewCSPBlock c;
+  one_variable( c , u4 , u4 , false );
+  const AbstractPath px( & c.var( 0 ) , & c );
+  v_ch chs;
+  chs.push_back( ac( AC::eFixX , 2 , px ) );
+  chs.push_back( cc( CC::eAssign , { 2 } ) );
+  chs.push_back( std::unique_ptr< Change >( new AC( AC::eUnfixX , {} ,
+						    { px } ) ) );
+  sequence( c , std::move( chs ) , { { 2 } , { 2 } , { 2 } } );
+  }
+
+ // a state saved with the Variable and without the box: the box generated
+ // since is that of the domain beneath the view of the state
+ {
+  ViewCSPBlock c;
+  c.load( { u4 } , {} , {} , {} );
+  c.generate_abstract_variables();
+  const AbstractPath px( & c.var( 0 ) , & c );
+  std::unique_ptr< Change > f( AC( AC::eFixX , { 2 } , { px } ).apply(
+				 & c , true , eNoBlck , eModBlck ) );
+  std::unique_ptr< Change > un( CC( CC::eRemove , { 0 } , { 3 } ).apply(
+				  & c , true , eNoBlck , eModBlck ) );
+  c.generate_abstract_constraints();
+  delete un->apply( & c , false , eNoBlck , eModBlck );
+  assert( ( c.get_domain( 0 ) == v_int( { 2 } ) ) &&
+	  ( box_of( c.var( 0 ) )->get_lhs() == 1 ) &&
+	  ( box_of( c.var( 0 ) )->get_rhs() == 4 ) );
+  invariant( c );
+  delete f->apply( & c , false , eNoBlck , eModBlck );
+  assert( c.get_domain( 0 ) == u4 );
+  invariant( c );
+  }
+
+ // a state that does not match the CSPBlock it is applied to throws, and
+ // changes nothing
+ {
+  ViewCSPBlock c , d;
+  one_variable( c , u4 , u4 , true );
+  one_variable( d , { 1 , 2 , 3 } , { 1 , 2 , 3 } , true );
+  std::unique_ptr< Change > un( CC( CC::eRemove , { 0 } , { 1 } ).apply(
+				  & c , true ) );
+  const auto sd = state_view( d );
+  assert( throws( [ & ]() { un->apply( & d ); } ) );
+  assert( state_view( d ) == sd );
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1505,10 +1558,9 @@ static void test_sequences( void )
 /// or fixes to 1, an indicator fixed to 0, which may leave the view looser
 /// than the domain [see the class CSPBlock]
 
-static std::unique_ptr< Change > random_change( std::mt19937 & gen ,
-						CSPBlock & b , Block::Index i ,
-						bool y , Block::Index ci ,
-						bool & loose )
+static std::unique_ptr< Change > random_change(
+ std::mt19937 & gen , CSPBlock & b , Block::Index i , bool y ,
+ Block::Index ci , Block::Index ci2 , bool & loose )
 {
  using AC = AbstractChange;
  using CC = CSPBlockChange;
@@ -1518,6 +1570,18 @@ static std::unique_ptr< Change > random_change( std::mt19937 & gen ,
  auto & x = b.get_abstract_variables()[ i ];
  const auto u = b.get_universe( i );
  loose = false;
+ // a CSPBlockChange on ci, or on ci and ci2 too, the k-th value for the
+ // k-th of them
+ const bool two = pick( 0 , 2 ) == 0;
+ const auto on = [ & ]( void ) {
+  return( two ? Block::Subset{ ci , ci2 } : Block::Subset{ ci } );
+  };
+ const auto vals = [ & ]( int lo , int hi ) {
+  std::vector< int > v = { pick( lo , hi ) };
+  if( two )
+   v.push_back( pick( lo , hi ) );
+  return( v );
+  };
  switch( pick( 0 , y ? 9 : 7 ) ) {
   case( 0 ):
    return( std::make_unique< AC >( AC::eChgLB ,
@@ -1535,25 +1599,26 @@ static std::unique_ptr< Change > random_change( std::mt19937 & gen ,
 	    std::vector< double >{ double( pick( 1 , 4 ) ) } ,
 	    std::vector< AbstractPath >{ AbstractPath( & x , & b ) } ) );
   case( 3 ):
-   return( std::make_unique< CC >( CC::eRemove , Block::Subset{ ci } ,
-				   std::vector< int >{ pick( 1 , 4 ) } ) );
+   return( std::make_unique< CC >( CC::eRemove , on() , vals( 1 , 4 ) ) );
   case( 4 ):
-   return( std::make_unique< CC >( CC::eAssign , Block::Subset{ ci } ,
-				   std::vector< int >{ pick( 1 , 4 ) } ) );
+   return( std::make_unique< CC >( CC::eAssign , on() , vals( 1 , 4 ) ) );
   case( 5 ):
    return( std::make_unique< CC >( pick( 0 , 1 ) ? CC::eSplitLE
 					         : CC::eSplitGT ,
-				   Block::Subset{ ci } ,
-				   std::vector< int >{ pick( 0 , 4 ) } ) );
+				   on() , vals( 0 , 4 ) ) );
   case( 6 ):
-  case( 7 ): {  // a domain, subset, superset or disjoint, at random
+  case( 7 ): {  // domains, subsets, supersets or disjoint, at random
    std::vector< int > d;
-   for( auto v : u )
-    if( pick( 0 , 1 ) )
-     d.push_back( v );
-   std::vector< unsigned int > sz = { unsigned( d.size() ) };
-   return( std::make_unique< CC >( CC::eSetDomain , Block::Subset{ ci } ,
-				   std::move( d ) , std::move( sz ) ) );
+   std::vector< unsigned int > sz;
+   for( int k = 0 ; k < ( two ? 2 : 1 ) ; ++k ) {
+    const auto before = d.size();
+    for( auto v : u )
+     if( pick( 0 , 1 ) )
+      d.push_back( v );
+    sz.push_back( unsigned( d.size() - before ) );
+    }
+   return( std::make_unique< CC >( CC::eSetDomain , on() , std::move( d ) ,
+				   std::move( sz ) ) );
    }
   default: {  // an indicator fixed, or unfixed if it is
    const auto s = b.get_universes().starts()[ i ] + pick( 0 , u.size() - 1 );
@@ -1601,7 +1666,7 @@ static void test_random_sequences( void )
   for( int k = 0 ; k < len ; ++k ) {
    const Block::Index i = pick( 0 , 1 );
    bool l = false;
-   auto ch = random_change( gen , b , i , ind , i , l );
+   auto ch = random_change( gen , b , i , ind , i , 1 - i , l );
    und.emplace_back( ch->apply( & b , true , eNoBlck , eModBlck ) );
    loose.push_back( loose.back() || l );
    invariant( b , ! loose.back() );
@@ -1630,8 +1695,8 @@ static void test_random_sequences( void )
   assert( ( s0.get_number_variables() == 3 ) &&
 	  ( s1.get_number_variables() == 1 ) );
   const auto whole = [ & ]( void ) {
-   auto st = state( s0 );
-   const auto st1 = state( s1 );
+   auto st = state_view( s0 );
+   const auto st1 = state_view( s1 );
    st.insert( st.end() , st1.begin() , st1.end() );
    for( auto f : b.get_domain_mask() )
     st.push_back( f );
@@ -1651,24 +1716,21 @@ static void test_random_sequences( void )
    auto & sub = ( ( v == 2 ) && ! copy ) ? s1 : s0;
    const Block::Index l = & sub == & s1 ? 0 : v;
    bool lk = false;
-   auto ch = random_change( gen , sub , l , true , v , lk );
+   auto ch = random_change( gen , sub , l , true , v , ( v + 1 ) % 3 ,
+			    lk );
    CSPBlock & target = dynamic_cast< CSPBlockChange * >( ch.get() ) ? b
 	                                                            : sub;
    und.emplace_back( ch->apply( & target , true , eNoBlck , eModBlck ) );
    on.push_back( & target );
    loose.push_back( loose.back() || lk );
-   if( ! loose.back() ) {
-    check_view( s0 );
-    check_view( s1 );
-    }
+   invariant( s0 , ! loose.back() );
+   invariant( s1 , ! loose.back() );
    st.push_back( whole() );
    }
   for( std::size_t k = und.size() ; k-- > 0 ; ) {
    delete und[ k ]->apply( on[ k ] , false , eNoBlck , eModBlck );
-   if( ! loose[ k ] ) {
-    check_view( s0 );
-    check_view( s1 );
-    }
+   invariant( s0 , ! loose[ k ] );
+   invariant( s1 , ! loose[ k ] );
    assert( whole() == st[ k ] );
    }
   }

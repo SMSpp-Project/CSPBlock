@@ -2445,7 +2445,7 @@ void CSPBlock::chg_domains( Subset && nms , v_v_int && domains , bool ordered ,
  const bool view = ( ! dry ) && ( f_structure == kNoStructure ) &&
                    ( AR & HasVar ) && not_dry_run( issueAMod );
  Modification::ModConcern c = 0;
- Subset changed;
+ Subset changed , synced;
  std::vector< v_flag > nf;
  for( Index k = 0 ; k < nms.size() ; ++k ) {
   const auto i = nms[ k ];
@@ -2470,10 +2470,18 @@ void CSPBlock::chg_domains( Subset && nms , v_v_int && domains , bool ordered ,
    changed.push_back( i );
    nf.push_back( std::move( f ) );
    }
+  else  // the domain stays, but it is the new one beneath the view
+   if( view && ( ! std::equal( f.begin() , f.end() ,
+			       v_base.begin() + first ) ) )
+    synced.push_back( i );
   }
 
- if( changed.empty() )
+ for( auto i : synced )  // no Modification of the domain, which is as it was
+  sync_abstract( i , issueAMod );
+ if( changed.empty() ) {
+  check_invariant();
   return;  // nothing changes, avoid issuing the Modification
+  }
 
  // with a structure, what changes goes to the sub-Block of the group of
  // each variable and to each one holding a copy of it, as the values that
@@ -2791,35 +2799,62 @@ void CSPBlock::load_state( Index i , const double * & p , ModParam issueMod ,
    }
   };
  const bool view = own && ( AR & HasVar ) && not_dry_run( issueAMod );
- // a part of the view that the state has not, e.g., the box generated
- // after it was saved, is written from the domain [see sync_abstract()]
- bool whole = true;
- const auto part = [ & ]( bool there , bool has ) {
-  whole = whole && ( there || ! has );
-  return( there );
-  };
- if( part( *( p++ ) != 0 , true ) ) {  // beneath the view
+ // a part of the view that the state has not, generated after it was
+ // saved, is built as the generation does: on the domain beneath the view
+ // for the box and for the indicators, and on the domain as chg_domains()
+ // does if that is what is missing [see sync_abstract()]
+ const bool base = *( p++ ) != 0;
+ if( base )
   for( Index j = 0 ; j < n ; ++j , ++p )
    if( view )
     v_base[ first + j ] = ( *p != 0 );
-  }
- if( part( *( p++ ) != 0 , AR & HasCns ) ) {  // the box
+ const bool box = *( p++ ) != 0;
+ if( box ) {
   if( view && ( AR & HasCns ) )
    set_box( i , p[ 0 ] , p[ 1 ] , par );
   p += 2;
   }
- if( part( *( p++ ) != 0 , true ) ) {  // the fixing of the ColVariable
+ if( *( p++ ) != 0 ) {  // the fixing of the ColVariable
   if( view )
    fix( v_var[ i ] , p[ 0 ] , p[ 1 ] );
   p += 2;
   }
- if( part( *( p++ ) != 0 , ! v_y.empty() ) ) {  // those of the indicators
+ const bool ind = *( p++ ) != 0;
+ if( ind ) {
   for( Index j = 0 ; j < n ; ++j , p += 2 )
    if( view && ( ! v_y.empty() ) )
     fix( v_y[ first + j ] , p[ 0 ] , p[ 1 ] );
   }
- if( view && ( ! whole ) )
-  sync_abstract( i , issueAMod );
+ if( view ) {
+  if( ! base )
+   sync_abstract( i , issueAMod );
+  else {
+   const auto & val = v_universe.values();
+   if( ( ! box ) && ( AR & HasCns ) ) {  // the min..max of the base
+    bool any = false;
+    double lo = 1 , hi = 0;
+    for( Index j = 0 ; j < n ; ++j )
+     if( v_base[ first + j ] ) {
+      lo = any ? std::min( lo , double( val[ first + j ] ) )
+	       : val[ first + j ];
+      hi = any ? std::max( hi , double( val[ first + j ] ) )
+	       : val[ first + j ];
+      any = true;
+      }
+    set_box( i , lo , hi , par );
+    }
+   if( ( ! ind ) && ( ! v_y.empty() ) )  // those out of the base fixed
+    for( Index j = 0 ; j < n ; ++j ) {
+     auto & y = v_y[ first + j ];
+     if( v_base[ first + j ] ) {
+      if( y.is_fixed() )
+       y.is_fixed( false , par );
+      }
+     else
+      fix( y , 1 , 0 );
+     }
+   }
+  }
 
  if( c && issue_pmod( issueMod , c | Modification::eModPhys ) ) {
   auto mod = std::make_shared< CSPBlockSbstMod >( this ,

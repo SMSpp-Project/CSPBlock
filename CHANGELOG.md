@@ -77,8 +77,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FlatZincCSPSolver`, the Solver that solves a CSPBlock by writing its
   FlatZinc as a MiniZinc model and running the MiniZinc driver on it as a
   process, its executable being the parameter `strFlatZincSolver` and its
-  arguments (the backend) `vstrFlatZincArgs`, and reading the solution back; a Modification of the
-  CSPBlock makes the next `compute()` write and solve the model again; the
+  arguments (the backend) `vstrFlatZincArgs`, and reading the solution
+  back; a Modification of the CSPBlock makes the next `compute()` write and
+  solve the model again; the
   battery checks it against the enumeration of the solutions, and
   `tools/install_flatzinc_backends.sh` installs the MiniZinc bundle
 
@@ -219,12 +220,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `generate_abstract_constraints()` builds the box on the domain
   beneath the view; the undo of a `CSPBlockChange` carries the whole state
   of before of its variables, which it writes back as it is (a part of the
-  view generated after it was saved being written from the domain), so
-  that changes of both kinds undone in the reverse order give back the
-  domains, the boxes and the fixings of before; with a structure, `chg_domains()` of
-  the father gives to the sub-Block of each variable and to its copies the
-  values that leave and join its domain, while a fixing in a sub-Block
-  stays in it; any other change of an abstract Variable, Constraint or
+  view generated after it was saved being built as the generation does),
+  so that changes of both kinds undone in the reverse order give back the
+  domains, the boxes and the fixings of before; a `chg_domains()` that
+  leaves a domain as it is makes it the domain beneath the view all the
+  same; with a structure, `chg_domains()` of the father gives to the
+  sub-Block of each variable and to its copies the values that leave and
+  join its domain, while a fixing in a sub-Block stays in it; any other
+  change of an abstract Variable, Constraint or
   Objective of the `CSPBlock` made by someone else throws, where it was
   lost in silence; `add_variables()` throws once the abstract Variable are
   generated, where `var()` and `set_abstract_solution()` went past them
