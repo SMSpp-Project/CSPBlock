@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 
 // Boost.Process 1, header-only on the std::filesystem, from its v1
 // directory [see the shim in CMakeLists.txt for a Boost older than 1.86]
@@ -42,6 +43,7 @@
 
 namespace bp = boost::process::v1;
 
+#include "C05Function.h"
 #include "FlatZincCSPSolver.h"
 
 /*--------------------------------------------------------------------------*/
@@ -120,14 +122,20 @@ std::filesystem::path temp_file( std::string name )
 
 /*--------------------------------------------------------------------------*/
 /// runs the executable \p exe with the arguments \p args, its standard
-/// output collected into \p out; returns 0 if the process ended by itself,
-/// 1 if it was terminated because it ran for \p maxtime seconds, and -1 if
-/// it could not be run
+/// output collected into \p out, which \p watch, if any, is shown each time
+/// it grows with the seconds elapsed, the process being terminated if it
+/// returns true; returns 0 if the process ended by itself, 1 if it was
+/// terminated because it ran for \p maxtime seconds, 2 if \p watch
+/// terminated it, and -1 if it could not be run; \p elapsed is the time
+/// it ran
 
 int run( const std::filesystem::path & exe ,
 	 const std::vector< std::string > & args , double maxtime ,
-	 std::string & out )
+	 std::string & out , double & elapsed ,
+	 const std::function< bool( const std::string & , double ) > & watch =
+	  {} )
 {
+ elapsed = 0;
  if( exe.empty() )
   return( -1 );
 
@@ -141,6 +149,7 @@ int run( const std::filesystem::path & exe ,
  // it starts
  bp::group grp;
  bp::child backend;
+ const auto start = std::chrono::steady_clock::now();
  try {
   backend = bp::child( bp::exe = exe.string() , bp::args = args ,
 		       bp::std_out > ofile.string() , grp );
@@ -151,33 +160,51 @@ int run( const std::filesystem::path & exe ,
   return( -1 );
   }
 
+ // what the process has written so far is read as it grows
+ out.clear();
+ std::ifstream read;
+ const auto grow = [ & ]( void ) {
+  if( ! read.is_open() )
+   read.open( ofile , std::ios::binary );
+  if( ! read.is_open() )
+   return( false );
+  read.clear();
+  std::ostringstream buf;
+  buf << read.rdbuf();
+  const auto more = buf.str();
+  out += more;
+  return( ! more.empty() );
+  };
+
  const bool finite = maxtime < Inf< double >();
- const auto start = std::chrono::steady_clock::now();
  int terminated = 0;
  for( ; ; ) {
   std::error_code ec;
+  const std::chrono::duration< double > el =
+   std::chrono::steady_clock::now() - start;
+  elapsed = el.count();
+  if( watch && grow() && watch( out , elapsed ) ) {
+   grp.terminate( ec );
+   backend.wait( ec );
+   terminated = 2;
+   break;
+   }
   if( ( ! backend.running( ec ) ) || ec )  // ended by itself, or no more
    break;                                  // to be waited for
-  if( finite ) {
-   const std::chrono::duration< double > el =
-    std::chrono::steady_clock::now() - start;
-   if( el.count() >= maxtime ) {  // the time limit is reached
-    grp.terminate( ec );
-    backend.wait( ec );
-    terminated = 1;
-    break;
-    }
+  if( finite && ( elapsed >= maxtime ) ) {  // the time limit is reached
+   grp.terminate( ec );
+   backend.wait( ec );
+   terminated = 1;
+   break;
    }
   std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
   }
 
- // read the output of the process back
- {
-  std::ifstream read( ofile );
-  std::ostringstream buf;
-  buf << read.rdbuf();
-  out = buf.str();
-  }
+ // read the rest of the output of the process back
+ grow();
+ if( ( terminated != 2 ) && watch )
+  watch( out , elapsed );
+ read.close();
  std::error_code ec;
  std::filesystem::remove( ofile , ec );
 
@@ -185,6 +212,118 @@ int run( const std::filesystem::path & exe ,
   return( -1 );  // the status of a command that could not be run
 
  return( terminated );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the "stdFlags" that the solver \p tag declares in the output \p json of
+/// "--solvers-json" of the MiniZinc driver, as the text of their array,
+/// empty if the solver is not there; the solver is the one whose "id" is
+/// \p tag, or else the first one that has \p tag as a string
+
+std::string std_flags( const std::string & json , const std::string & tag )
+{
+ // the objects of the top-level array, braces in strings left out
+ std::vector< std::string > obj;
+ int depth = 0;
+ bool str = false , esc = false;
+ std::size_t first = 0;
+ for( std::size_t i = 0 ; i < json.size() ; ++i ) {
+  const char c = json[ i ];
+  if( str ) {
+   if( esc )
+    esc = false;
+   else
+    if( c == '\\' )
+     esc = true;
+    else
+     if( c == '"' )
+      str = false;
+   continue;
+   }
+  if( c == '"' )
+   str = true;
+  else
+   if( c == '{' ) {
+    if( depth++ == 0 )
+     first = i;
+    }
+   else
+    if( ( c == '}' ) && ( depth > 0 ) && ( --depth == 0 ) )
+     obj.push_back( json.substr( first , i - first + 1 ) );
+  }
+
+ const std::string quoted = "\"" + tag + "\"";
+ const auto id_is = [ & ]( const std::string & o ) {
+  auto p = o.find( "\"id\"" );
+  if( p == std::string::npos )
+   return( false );
+  p = o.find_first_not_of( " \t\r\n:" , p + 4 );
+  return( ( p != std::string::npos ) && ( o.compare( p , quoted.size() ,
+						     quoted ) == 0 ) );
+  };
+ const auto flags = [ & ]( const std::string & o ) {
+  auto p = o.find( "\"stdFlags\"" );
+  if( p == std::string::npos )
+   return( std::string() );
+  p = o.find( '[' , p );
+  const auto q = o.find( ']' , p );
+  if( ( p == std::string::npos ) || ( q == std::string::npos ) )
+   return( std::string() );
+  return( o.substr( p , q - p + 1 ) );
+  };
+ for( const auto & o : obj )
+  if( id_is( o ) )
+   return( flags( o ) );
+ for( const auto & o : obj )
+  if( o.find( quoted ) != std::string::npos )
+   return( flags( o ) );
+ return( std::string() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the last complete assignment of the n variables in the FlatZinc output
+/// \p out, empty if there is none
+
+std::vector< int > last_assignment( const std::string & out , std::size_t n )
+{
+ std::vector< int > latest , current( n , 0 );
+ std::vector< unsigned char > set( n , 0 );
+ std::istringstream in( out );
+ std::string line;
+ while( std::getline( in , line ) ) {
+  if( line.rfind( "----------" , 0 ) == 0 ) {  // end of a solution
+   bool whole = true;
+   for( std::size_t i = 0 ; whole && ( i < n ) ; ++i )
+    whole = set[ i ];
+   if( whole )
+    latest = current;
+   std::fill( set.begin() , set.end() , 0 );
+   continue;
+   }
+  // an assignment "x<i> = <value> ;"
+  const auto eq = line.find( '=' );
+  if( ( eq == std::string::npos ) || ( line.rfind( "x" , 0 ) != 0 ) )
+   continue;
+  std::string name = line.substr( 0 , eq );
+  while( ( ! name.empty() ) && std::isspace( ( unsigned char ) name.back() ) )
+   name.pop_back();
+  if( name.size() < 2 )
+   continue;
+  std::size_t idx = 0;
+  try { idx = std::stoul( name.substr( 1 ) ); }
+  catch( ... ) { continue; }
+  if( ( idx >= n ) || ( name.find_first_not_of( "0123456789" , 1 ) !=
+			std::string::npos ) )
+   continue;
+  std::string val = line.substr( eq + 1 );
+  const auto semi = val.find( ';' );
+  if( semi != std::string::npos )
+   val = val.substr( 0 , semi );
+  try { current[ idx ] = std::stoi( val ); }
+  catch( ... ) { continue; }
+  set[ idx ] = 1;
+  }
+ return( latest );
  }
 
 }  // namespace
@@ -207,6 +346,7 @@ void FlatZincCSPSolver::set_Block( Block * block )
  f_csp = csp;
  f_reload = true;
  f_status = kUnEval;
+ v_prev.clear();
  }
 
 /*--------------------------------------------------------------------------*/
@@ -215,12 +355,91 @@ void FlatZincCSPSolver::set_Block( Block * block )
 
 void FlatZincCSPSolver::set_par( idx_type par , double value )
 {
- if( par == dblMaxTime ) {
-  MaxTime = value;
-  f_reload = true;  // the cached solution was found under another time limit
+ // the cached solution was found under another limit or cutoff
+ switch( par ) {
+  case( dblMaxTime ):  MaxTime = value;  break;
+  case( dblUpCutOff ): UpCutOff = value; break;
+  case( dblLwCutOff ): LwCutOff = value; break;
+  default:
+   Solver::set_par( par , value );
+   return;
   }
- else
-  Solver::set_par( par , value );
+ f_reload = true;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double FlatZincCSPSolver::get_dbl_par( idx_type par ) const
+{
+ switch( par ) {
+  case( dblMaxTime ):  return( MaxTime );
+  case( dblUpCutOff ): return( UpCutOff );
+  case( dblLwCutOff ): return( LwCutOff );
+  default:             return( Solver::get_dbl_par( par ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void FlatZincCSPSolver::set_par( idx_type par , int value )
+{
+ // other flags of the backend may find another solution
+ switch( par ) {
+  case( intMaxThread ):    MaxThread = value;  break;
+  case( intMaxSol ):       MaxSol = value;     break;
+  case( intFZFreeSearch ): FreeSearch = value; break;
+  case( intFZWarmStart ):  WarmStart = value;  break;
+  default:
+   Solver::set_par( par , value );
+   return;
+  }
+ f_reload = true;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int FlatZincCSPSolver::get_dflt_int_par( idx_type par ) const
+{
+ if( ( par == intFZFreeSearch ) || ( par == intFZWarmStart ) )
+  return( 0 );
+ return( Solver::get_dflt_int_par( par ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int FlatZincCSPSolver::get_int_par( idx_type par ) const
+{
+ switch( par ) {
+  case( intMaxThread ):    return( MaxThread );
+  case( intMaxSol ):       return( MaxSol );
+  case( intFZFreeSearch ): return( FreeSearch );
+  case( intFZWarmStart ):  return( WarmStart );
+  default:                 return( Solver::get_int_par( par ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+Solver::idx_type FlatZincCSPSolver::int_par_str2idx( const std::string & name )
+ const
+{
+ if( name == "intFZFreeSearch" )
+  return( intFZFreeSearch );
+ if( name == "intFZWarmStart" )
+  return( intFZWarmStart );
+ return( Solver::int_par_str2idx( name ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+const std::string & FlatZincCSPSolver::int_par_idx2str( idx_type idx ) const
+{
+ static const std::string name[] = { "intFZFreeSearch" , "intFZWarmStart" };
+ if( idx == intFZFreeSearch )
+  return( name[ 0 ] );
+ if( idx == intFZWarmStart )
+  return( name[ 1 ] );
+ return( Solver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -359,7 +578,11 @@ int FlatZincCSPSolver::compute( bool changedvars )
  f_status = kUnEval;
  f_has_sol = false;
  f_complete = false;
+ f_refuted = false;
  f_value = Inf< double >();
+ f_bound = Inf< double >();
+ f_stop_lb = - Inf< double >();
+ f_t_first = f_t_last = Inf< double >();
  v_sol.clear();
 
  if( resolve( FlatZincSolver ).empty() ) {  // the backend is not found
@@ -391,8 +614,21 @@ int FlatZincCSPSolver::compute( bool changedvars )
   return( f_status );
   }
 
+ // the form of the objective, from the solve item, the last line
+ {
+  const auto ls = model.rfind( "\nsolve " );
+  const std::string solve = ls == std::string::npos ? model
+                                                    : model.substr( ls );
+  f_form = solve.find( "minimize csp_obj;" ) != std::string::npos ? 1 :
+           solve.find( " minimize x" ) != std::string::npos ? 2 :
+           solve.find( " maximize x" ) != std::string::npos ? 3 : 0;
+  }
+
  std::string out;
- const int rc = run_backend( fzn.string() , out );
+ const auto start = std::chrono::steady_clock::now();
+ const int rc = run_backend( fzn.string() , f_form != 0 , out );
+ const std::chrono::duration< double > el =
+  std::chrono::steady_clock::now() - start;
  std::filesystem::remove( fzn , ec );
 
  if( rc < 0 ) {  // the backend could not be run
@@ -408,24 +644,57 @@ int FlatZincCSPSolver::compute( bool changedvars )
  // then proves nothing, and a solution is not proven optimal
  if( ( f_status == kInfeasible ) && ( ! f_csp->all_hard() ) )
   f_status = kError;
+ // under the cutoff, unsatisfiability proves that no solution is below it
+ if( ( f_status == kInfeasible ) && f_cutoff ) {
+  f_status = kCutOff;
+  f_refuted = true;
+  }
  if( f_status == kOK ) {
   // the solve item is the last line, "solve [:: <search>] satisfy;" when
   // there is no objective
-  static const std::string satisfy = " satisfy;\n";
-  const bool sat = ( model.size() >= satisfy.size() ) &&
-                   ( model.compare( model.size() - satisfy.size() ,
-                                    satisfy.size() , satisfy ) == 0 );
   f_complete = f_complete && f_csp->all_hard() &&
-               ( ( ! f_csp->has_costs() ) || ( ! sat ) );
+               ( ( ! f_csp->has_costs() ) || ( f_form != 0 ) );
   if( ! f_complete )
    f_status = kLowPrecision;
   }
 
- if( rc == 1 ) {  // terminated because the time limit was reached
+ if( rc == 2 ) {  // stopped at an assignment within dblLwCutOff
   f_complete = false;
-  if( f_status != kInfeasible )
-   f_status = kStopTime;
+  f_status = kCutOff;
   }
+ else
+  // terminated at the time limit, or stopped by it, unproven
+  if( ( rc == 1 ) ||
+      ( ( MaxTime < Inf< double >() ) && ( el.count() >= 0.95 * MaxTime ) &&
+	( ! f_complete ) && ( f_status != kInfeasible ) &&
+	( ! f_refuted ) ) ) {
+   f_complete = false;
+   if( ( f_status != kInfeasible ) && ( ! f_refuted ) )
+    f_status = kStopTime;
+   }
+
+ // the bound that the backend proves, valid if all the constraints are hard
+ if( ( ( f_status == kStopTime ) || ( f_status == kLowPrecision ) ) &&
+     f_csp->all_hard() && std::isfinite( f_bound ) && f_form ) {
+  double lb = f_bound;
+  if( f_form == 1 )
+   lb = ( f_bound - rounding_error() ) / cost_scale();
+  else
+   if( f_form == 3 )
+    lb = - f_bound;
+  f_stop_lb = f_cutoff ? std::min( lb , UpCutOff ) : lb;
+  }
+
+ // the last assignment, still feasible after changes of the costs only,
+ // when there is no other
+ if( ( ! f_has_sol ) && ( ! v_prev.empty() ) &&
+     ( f_refuted || ( f_status == kStopTime ) ) ) {
+  v_sol = v_prev;
+  f_value = f_csp->get_objective_value( v_sol );
+  f_has_sol = true;
+  }
+ if( f_has_sol )
+  v_prev = v_sol;
 
  f_reload = false;  // this result holds until the next Modification
  unlock();
@@ -439,9 +708,31 @@ void FlatZincCSPSolver::process_outstanding_Modification( void )
  // the backend is run on the textual FlatZinc of the whole CSPBlock,
  // rewritten at each compute(): there is no incremental interface, so any
  // Modification (a change of the physical representation, a CSPBlockChange of
- // a branching) means the model is written and solved again
- while( pop() )
+ // a branching) means the model is written and solved again; one that
+ // changes more than the costs makes the last assignment no longer known to
+ // be feasible
+ const std::function< bool( const sp_Mod & ) > costs =
+  [ & ]( const sp_Mod & mod ) -> bool {
+  if( const auto cm = std::dynamic_pointer_cast< const CSPBlockMod >( mod ) )
+   return( cm->type() == CSPBlockMod::eChgCost );
+  if( const auto gm =
+      std::dynamic_pointer_cast< const GroupModification >( mod ) ) {
+   for( const auto & sub : gm->sub_Modifications() )
+    if( ! costs( sub ) )
+     return( false );
+   return( true );
+   }
+  // the abstract Objective, which the CSPBlock brings into the costs
+  return( ( std::dynamic_pointer_cast< const C05FunctionModLin >( mod ) ||
+	    std::dynamic_pointer_cast< const FunctionModVars >( mod ) ) &&
+	  ( mod->get_Block() == f_csp ) );
+  };
+
+ while( const auto mod = pop() ) {
   f_reload = true;
+  if( ! costs( mod ) )
+   v_prev.clear();
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -502,35 +793,73 @@ std::string FlatZincCSPSolver::flatzinc( void ) const
 
   // costs that are not those of "minimize x<v>" are minimized here: the
   // position of the value of x<i> in its universe picks its cost, an
-  // integer [see cost_scale()]
-  static const std::string satisfy = "satisfy;";
-  if( ( line.rfind( "solve " , 0 ) == 0 ) && f_csp->has_costs() &&
-      ( line.size() >= satisfy.size() ) &&
-      ( line.compare( line.size() - satisfy.size() , satisfy.size() ,
-		      satisfy ) == 0 ) ) {
-   const double scale = cost_scale();
-   const auto & u = f_csp->get_universes();
-   const auto & c = f_csp->get_costs();
-   std::ostringstream terms;
-   for( std::size_t i = 0 ; i < f_csp->get_number_variables() ; ++i ) {
-    const auto first = u.starts()[ i ] , last = u.starts()[ i + 1 ];
-    if( std::all_of( c.begin() + first , c.begin() + last ,
-		     []( double x ) { return( x == 0 ); } ) )
-     continue;
-    const auto k = last - first;
-    out << "array[1.." << k << "] of int: csp_u" << i << " = [";
-    for( auto sl = first ; sl < last ; ++sl )
-     out << ( sl > first ? "," : "" ) << u.values()[ sl ];
-    out << "];\narray[1.." << k << "] of int: csp_c" << i << " = [";
-    for( auto sl = first ; sl < last ; ++sl )
-     out << ( sl > first ? "," : "" ) << std::llround( c[ sl ] * scale );
-    out << "];\nvar 1.." << k << ": csp_p" << i << ";\n"
-	<< "constraint x" << i << " = csp_u" << i << "[csp_p" << i << "];\n";
-    terms << " + csp_c" << i << "[csp_p" << i << "]";
+  // integer [see cost_scale()]; the cutoff of dblUpCutOff bounds that sum
+  if( line.rfind( "solve " , 0 ) == 0 ) {
+   static const std::string satisfy = "satisfy;";
+   const bool sat = ( line.size() >= satisfy.size() ) &&
+                    ( line.compare( line.size() - satisfy.size() ,
+				    satisfy.size() , satisfy ) == 0 );
+   const bool obj = f_csp->has_costs() && sat;
+   const bool cut = UpCutOff < Inf< double >();
+   f_cutoff = false;
+   if( obj || cut ) {
+    const double scale = cost_scale();
+    const auto & u = f_csp->get_universes();
+    const auto & c = f_csp->get_costs();
+    std::ostringstream terms;
+    double lo = 0 , hi = 0;  // the extremes of the sum
+    for( std::size_t i = 0 ; i < f_csp->get_number_variables() ; ++i ) {
+     const auto first = u.starts()[ i ] , last = u.starts()[ i + 1 ];
+     if( std::all_of( c.begin() + first , c.begin() + last ,
+		      []( double x ) { return( x == 0 ); } ) )
+      continue;
+     const auto k = last - first;
+     out << "array[1.." << k << "] of int: csp_u" << i << " = [";
+     for( auto sl = first ; sl < last ; ++sl )
+      out << ( sl > first ? "," : "" ) << u.values()[ sl ];
+     out << "];\narray[1.." << k << "] of int: csp_c" << i << " = [";
+     long long mn = 0 , mx = 0;
+     for( auto sl = first ; sl < last ; ++sl ) {
+      const auto r = std::llround( c[ sl ] * scale );
+      mn = sl > first ? std::min( mn , r ) : r;
+      mx = sl > first ? std::max( mx , r ) : r;
+      out << ( sl > first ? "," : "" ) << r;
+      }
+     lo += double( mn );
+     hi += double( mx );
+     out << "];\nvar 1.." << k << ": csp_p" << i << ";\n"
+	 << "constraint x" << i << " = csp_u" << i << "[csp_p" << i << "];\n";
+     terms << " + csp_c" << i << "[csp_p" << i << "]";
+     }
+    out << "var int: csp_obj = 0" << terms.str() << ";\n";
+    if( cut ) {
+     // ceil( s U + E ) - 1, written only where it cuts something, and no
+     // lower than what refutes everything
+     double k = std::ceil( scale * UpCutOff + rounding_error() ) - 1;
+     if( k < hi ) {
+      k = std::max( k , lo - 1 );
+      out << "constraint csp_obj <= " << std::llround( k ) << ";\n";
+      f_cutoff = true;
+      }
+     }
+    if( obj )
+     line.replace( line.size() - satisfy.size() , satisfy.size() ,
+		   "minimize csp_obj;" );
     }
-   out << "var int: csp_obj = 0" << terms.str() << ";\n";
-   line.replace( line.size() - satisfy.size() , satisfy.size() ,
-		 "minimize csp_obj;" );
+
+   // the last assignment, still feasible, as the warm start
+   if( WarmStart && ( v_prev.size() == f_csp->get_number_variables() ) &&
+       ( ! v_prev.empty() ) ) {
+    std::ostringstream ws;
+    ws << " :: warm_start([";
+    for( std::size_t i = 0 ; i < v_prev.size() ; ++i )
+     ws << ( i ? "," : "" ) << "x" << i;
+    ws << "],[";
+    for( std::size_t i = 0 ; i < v_prev.size() ; ++i )
+     ws << ( i ? "," : "" ) << v_prev[ i ];
+    ws << "])";
+    line.insert( 5 , ws.str() );
+    }
    }
   out << line << "\n";
   }
@@ -565,16 +894,127 @@ double FlatZincCSPSolver::cost_scale( void ) const
 
 /*--------------------------------------------------------------------------*/
 
-int FlatZincCSPSolver::run_backend( const std::string & fzn ,
-				    std::string & out ) const
+double FlatZincCSPSolver::rounding_error( void ) const
+{
+ const double scale = cost_scale();
+ const auto & u = f_csp->get_universes();
+ const auto & c = f_csp->get_costs();
+ double slack = 0;
+ for( std::size_t i = 0 ; i < f_csp->get_number_variables() ; ++i ) {
+  double err = 0;
+  for( auto sl = u.starts()[ i ] ; sl < u.starts()[ i + 1 ] ; ++sl ) {
+   const double sc = c[ sl ] * scale;
+   err = std::max( err , std::abs( sc - double( std::llround( sc ) ) ) );
+   }
+  slack += err;
+  }
+ return( slack );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< std::string > FlatZincCSPSolver::backend_flags( bool objective )
+ const
+{
+ std::vector< std::string > flags;
+ const auto args = backend_args();
+ auto it = std::find( args.begin() , args.end() , "--solver" );
+ const bool driver = ( it != args.end() ) && ( ++it != args.end() );
+
+ // the MiniZinc driver passes a flag only to a solver that declares it, and
+ // what they declare is read once per executable; a FlatZinc solver called
+ // directly gets all of them
+ std::string declared;
+ if( driver ) {
+  const auto exe = resolve( FlatZincSolver );
+  if( ( ! exe.empty() ) && ( exe != f_json_by ) ) {
+   std::string out;
+   double el = 0;
+   f_json = ( run( exe , { "--solvers-json" } , 60 , out , el ) == 0 ) ?
+            out : "";
+   f_json_by = exe;
+   }
+  declared = std_flags( f_json , *it );
+  }
+ const auto has = [ & ]( const char * f ) {
+  return( ( ! driver ) ||
+	  ( declared.find( std::string( "\"" ) + f + "\"" ) !=
+	    std::string::npos ) );
+  };
+
+ if( has( "-p" ) ) {
+  int p = MaxThread;
+  if( p <= 0 )  // as many as the cores
+   p = int( std::max( 1u , std::thread::hardware_concurrency() ) );
+  flags.insert( flags.end() , { "-p" , std::to_string( p ) } );
+  }
+ if( FreeSearch && has( "-f" ) )
+  flags.push_back( "-f" );
+ if( ( ! objective ) && ( MaxSol > 1 ) && has( "-n" ) )
+  flags.insert( flags.end() , { "-n" , std::to_string( MaxSol ) } );
+ if( has( "-i" ) )
+  flags.push_back( "-i" );
+ if( has( "-s" ) )
+  flags.push_back( "-s" );
+ if( MaxTime < Inf< double >() ) {
+  const auto ms = std::to_string( std::max( 1LL , std::llround( MaxTime *
+								 1000 ) ) );
+  if( driver )
+   flags.insert( flags.end() , { "--time-limit" , ms } );
+  else
+   if( has( "-t" ) )
+    flags.insert( flags.end() , { "-t" , ms } );
+  }
+ return( flags );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int FlatZincCSPSolver::run_backend( const std::string & fzn , bool objective ,
+				    std::string & out )
 {
  if( FlatZincSolver.empty() )
   return( -1 );
 
- // the arguments: those of the backend, and the FlatZinc file last
+ // the arguments: those of the backend, the flags, and the FlatZinc file
+ // last; the process is terminated a grace period after the time limit
+ // that the backend is given, if it is still running then
  auto args = backend_args();
+ const auto flags = backend_flags( objective );
+ args.insert( args.end() , flags.begin() , flags.end() );
  args.push_back( fzn );
- return( run( resolve( FlatZincSolver ) , args , MaxTime , out ) );
+ const double limit = MaxTime < Inf< double >() ?
+                      MaxTime + std::max( 1.0 , MaxTime / 10 ) : MaxTime;
+
+ // the times of the first and of the last assignment, and the stop at the
+ // first of value at most dblLwCutOff
+ const auto n = f_csp->get_number_variables();
+ std::size_t seen = 0;
+ const auto watch = [ & ]( const std::string & sofar , double el ) {
+  std::size_t count = 0;
+  for( auto p = sofar.find( "\n----------" ) ; p != std::string::npos ;
+       p = sofar.find( "\n----------" , p + 1 ) )
+   ++count;
+  if( sofar.rfind( "----------" , 0 ) == 0 )
+   ++count;
+  if( count == seen )
+   return( false );
+  seen = count;
+  if( f_t_first == Inf< double >() )
+   f_t_first = el;
+  f_t_last = el;
+  if( LwCutOff == - Inf< double >() )
+   return( false );
+  const auto a = last_assignment( sofar , n );
+  if( a.empty() )
+   return( false );
+  try { return( f_csp->get_objective_value( a ) <= LwCutOff ); }
+  catch( ... ) { return( false ); }
+  };
+
+ double elapsed = 0;
+ return( run( resolve( FlatZincSolver ) , args , limit , out , elapsed ,
+	      watch ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -582,59 +1022,24 @@ int FlatZincCSPSolver::run_backend( const std::string & fzn ,
 int FlatZincCSPSolver::parse_output( const std::string & out )
 {
  const auto n = f_csp->get_number_variables();
- std::vector< int > latest;      // the last complete assignment
- std::vector< int > current( n , 0 );
- std::vector< unsigned char > set( n , 0 );
  bool infeasible = false;
  bool optimal = false;
 
  std::istringstream in( out );
  std::string line;
+ static const std::string bound = "%%%mzn-stat: objectiveBound=";
  while( std::getline( in , line ) ) {
-  if( line.find( "UNSATISFIABLE" ) != std::string::npos ) {
+  if( line.find( "UNSATISFIABLE" ) != std::string::npos )
    infeasible = true;
-   continue;
-   }
-  if( ( line.find( "UNKNOWN" ) != std::string::npos ) ||
-      ( line.find( "UNBOUNDED" ) != std::string::npos ) ||
-      ( line.rfind( "=====ERROR" , 0 ) != std::string::npos ) )
-   continue;
-  if( line.rfind( "----------" , 0 ) == 0 ) {  // end of a solution
-   bool whole = true;
-   for( std::size_t i = 0 ; whole && ( i < n ) ; ++i )
-    whole = set[ i ];
-   if( whole )
-    latest = current;
-   std::fill( set.begin() , set.end() , 0 );
-   continue;
-   }
-  if( line.rfind( "==========" , 0 ) == 0 ) {  // search complete
-   optimal = true;
-   continue;
-   }
-
-  // an assignment "x<i> = <value> ;"
-  const auto eq = line.find( '=' );
-  if( eq == std::string::npos )
-   continue;
-  std::string name = line.substr( 0 , eq );
-  while( ( ! name.empty() ) && std::isspace( ( unsigned char ) name.back() ) )
-   name.pop_back();
-  if( ( name.size() < 2 ) || ( name[ 0 ] != 'x' ) )
-   continue;
-  std::size_t idx = 0;
-  try { idx = std::stoul( name.substr( 1 ) ); }
-  catch( ... ) { continue; }
-  if( idx >= n )
-   continue;
-  std::string val = line.substr( eq + 1 );
-  const auto semi = val.find( ';' );
-  if( semi != std::string::npos )
-   val = val.substr( 0 , semi );
-  try { current[ idx ] = std::stoi( val ); }
-  catch( ... ) { continue; }
-  set[ idx ] = 1;
+  else
+   if( line.rfind( "==========" , 0 ) == 0 )  // search complete
+    optimal = true;
+   else
+    if( line.rfind( bound , 0 ) == 0 )  // the bound the backend proves
+     try { f_bound = std::stod( line.substr( bound.size() ) ); }
+     catch( ... ) {}
   }
+ auto latest = last_assignment( out , n );
 
  if( infeasible && latest.empty() )
   return( kInfeasible );
@@ -654,20 +1059,12 @@ int FlatZincCSPSolver::parse_output( const std::string & out )
  // minimized are the rounded scaled ones [see cost_scale()], each of which
  // is at most the rounding error of its variable away from the true one
  const double scale = cost_scale();
- const auto & u = f_csp->get_universes();
  const auto & c = f_csp->get_costs();
- double rounded = 0 , slack = 0;
- for( std::size_t i = 0 ; i < n ; ++i ) {
-  double err = 0;
-  for( auto sl = u.starts()[ i ] ; sl < u.starts()[ i + 1 ] ; ++sl ) {
-   const double sc = c[ sl ] * scale;
-   err = std::max( err , std::abs( sc - double( std::llround( sc ) ) ) );
-   }
-  slack += err;
+ double rounded = 0;
+ for( std::size_t i = 0 ; i < n ; ++i )
   rounded += double( std::llround(
 		       c[ f_csp->value_index( i , v_sol[ i ] ) ] * scale ) );
-  }
- f_lb = std::min( f_value , ( rounded - slack ) / scale );
+ f_lb = std::min( f_value , ( rounded - rounding_error() ) / scale );
 
  // a solution of a problem with no costs and only hard constraints is
  // optimal, whether the backend proves the search complete or not
@@ -727,7 +1124,9 @@ std::vector< std::string > FlatZincCSPSolver::backend_args( void ) const
   return( args );
  if( exe != f_listed_by ) {
   std::string out;
-  f_listed = ( run( exe , { "--solvers" } , 60 , out ) == 0 ) ? out : "";
+  double el = 0;
+  f_listed = ( run( exe , { "--solvers" } , 60 , out , el ) == 0 ) ? out
+                                                                   : "";
   f_listed_by = exe;
   }
 

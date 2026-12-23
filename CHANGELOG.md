@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FlatZincCSPSolver` passes the parameters of `Solver` to the backend by
+  the flags of FlatZinc: `intMaxThread` as `-p`, the new `intFZFreeSearch`
+  as `-f`, `intMaxSol` as `-n` with no objective, and `-i` and `-s`, to the
+  MiniZinc driver only those that its solver declares in the `stdFlags`
+  listed by `--solvers-json`; `dblUpCutOff` is the constraint
+  `csp_obj <= ceil( s U + E ) - 1` of the model, whose refutation is
+  `kCutOff` with `get_lb()` the cutoff, `dblLwCutOff` stops the backend at
+  the first assignment within it, with `kCutOff`, the `objectiveBound` of
+  the statistics, descaled, is `get_lb()` after `kStopTime`, the last
+  assignment is kept across changes of the costs alone, returned after a
+  refutation or an empty `kStopTime` and, with the new `intFZWarmStart`,
+  written as the `warm_start` of the solve item, and
+  `get_first_solution_time()` and `get_last_solution_time()` give when the
+  backend printed its first and its last assignment
+
+- the stand-in for the backend of the unit test prints unsatisfiability,
+  writes the arguments and the model it is given, stops at its time limit
+  with a bound, improves its solution late and refutes the cutoff after a
+  first solution, and `test/BSPar-process.txt` has a row for each, so that
+  `kInfeasible` with `get_lb()` +INF, the flags, the cutoffs, the bound and
+  the warm start are checked in CI with no MiniZinc
+
 - `CSPBlock::is_sol_feasible()`, which reads the `ColVariableSolution` and
   checks its rounded values against the physical representation (holes,
   activity and weights included) without touching the Variable, and
@@ -152,6 +174,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [see `shim/boost_process_v1.hpp.in`]
 
 ### Fixed
+
+- `FlatZincCSPSolver` gives `dblMaxTime` to the backend, as the
+  `--time-limit` of the MiniZinc driver or the `-t` of a FlatZinc solver,
+  so that a stopped backend prints its last assignment and its statistics,
+  and terminates the process group only a grace period after the limit,
+  where it killed it at the limit, with no assignment in general; the
+  `CSPBlockMod` by slot queued before an `eAddValues` one are read as made
+  stale by it, as `CSPBlock::add_values()` now says
 
 - a coefficient k of the ColVariable of a variable in the abstract
   Objective, as a branching with `eMaster` or a dual writes it, is the cost

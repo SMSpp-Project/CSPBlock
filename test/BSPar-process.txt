@@ -18,6 +18,22 @@
 #   - a backend that starts another process and outlives the time limit of
 #     1 second: compute() returns kStopTime, both processes being terminated
 #
+#   - a backend that reports unsatisfiability: compute() returns
+#     kInfeasible, and get_lb() is +INF
+#
+#   - a backend that writes the arguments and the model it is given: the
+#     parameters of Solver are its flags, and the cutoff is in the model
+#
+#   - a backend that stops at its time limit of 1 second with a solution and
+#     a bound: compute() returns kStopTime, and get_lb() is the bound
+#
+#   - a backend that improves its solution after 5 seconds: the lower cutoff
+#     stops it at the first one, and compute() returns kCutOff
+#
+#   - a backend that refutes the cutoff after a first solution: compute()
+#     returns kCutOff with get_lb() the cutoff, and the first solution, its
+#     warm start, after a change of the costs alone
+#
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
@@ -25,7 +41,7 @@ BlockSolverConfig     # exact type of the Configuration object
 
 1  # the BlockSolverConfig is a "differential" one: values are being set
 
-5  # number of (the names of) Solver in this BlockSolverConfig
+10  # number of (the names of) Solver in this BlockSolverConfig
 
 # now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
 FlatZincCSPSolver  # 1st: a backend that is not installed
@@ -33,8 +49,13 @@ FlatZincCSPSolver  # 2nd: a file that is not a program
 FlatZincCSPSolver  # 3rd: a solution printed
 FlatZincCSPSolver  # 4th: the end with 127
 FlatZincCSPSolver  # 5th: two processes beyond the time limit
+FlatZincCSPSolver  # 6th: unsatisfiable
+FlatZincCSPSolver  # 7th: the arguments and the model written
+FlatZincCSPSolver  # 8th: stopped at the time limit with a bound
+FlatZincCSPSolver  # 9th: stopped by the lower cutoff
+FlatZincCSPSolver  # 10th: the cutoff refuted
 
-5  # number of ComputeConfig in this BlockSolverConfig
+10  # number of ComputeConfig in this BlockSolverConfig
 
 # now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
 *FlatZincCfg.txt +
@@ -218,6 +239,194 @@ strFlatZincSolver CSPBlock_fake_backend  # on the PATH of ctest
 
 # now all the vector-of-string parameters
 vstrFlatZincArgs 2 tree fake-backend-alive  # the marker
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+*FlatZincCfg.txt +
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+0  # number of integer parameters
+
+# now all the integer parameters
+# [none]
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+1  # number of string parameters
+
+# now all the string parameters
+strFlatZincSolver CSPBlock_fake_backend  # on the PATH of ctest
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+1  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+vstrFlatZincArgs 1 unsat
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+*FlatZincCfg.txt +
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    4  # -p 4
+intMaxSol       3  # -n 3
+intFZFreeSearch 1  # -f
+
+2  # number of double parameters
+
+# now all the double parameters
+dblMaxTime  7  # seconds, -t 7000
+dblUpCutOff 0  # no solution of value below 0
+
+1  # number of string parameters
+
+# now all the string parameters
+strFlatZincSolver CSPBlock_fake_backend  # on the PATH of ctest
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+1  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+vstrFlatZincArgs 2 echo fake-backend-echo  # the file written
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+*FlatZincCfg.txt +
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+0  # number of integer parameters
+
+# now all the integer parameters
+# [none]
+
+1  # number of double parameters
+
+# now all the double parameters
+dblMaxTime 1  # seconds
+
+1  # number of string parameters
+
+# now all the string parameters
+strFlatZincSolver CSPBlock_fake_backend  # on the PATH of ctest
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+1  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+vstrFlatZincArgs 1 stopped
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+*FlatZincCfg.txt +
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+0  # number of integer parameters
+
+# now all the integer parameters
+# [none]
+
+1  # number of double parameters
+
+# now all the double parameters
+dblLwCutOff 1  # a solution of value 1 is enough
+
+1  # number of string parameters
+
+# now all the string parameters
+strFlatZincSolver CSPBlock_fake_backend  # on the PATH of ctest
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+1  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+vstrFlatZincArgs 1 improve
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+*FlatZincCfg.txt +
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intFZWarmStart 1  # the last solution as the warm start
+
+1  # number of double parameters
+
+# now all the double parameters
+dblUpCutOff 3  # no solution of value below 3
+
+1  # number of string parameters
+
+# now all the string parameters
+strFlatZincSolver CSPBlock_fake_backend  # on the PATH of ctest
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+1  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+vstrFlatZincArgs 2 first fake-backend-first  # the marker
 
 # pointer to the "extra" Configuration
 *  # [none]

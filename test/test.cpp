@@ -26,6 +26,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -1340,7 +1341,7 @@ static void test_backend_process( void )
  assert( bsc );
  bsc->apply( & b );
  const auto & solvers = b.get_registered_solvers();
- assert( solvers.size() == 5 );
+ assert( solvers.size() == 10 );
  std::vector< FlatZincCSPSolver * > s;
  for( auto solver : solvers ) {
   s.push_back( dynamic_cast< FlatZincCSPSolver * >( solver ) );
@@ -1375,6 +1376,78 @@ static void test_backend_process( void )
   // the process the backend started would write the file after 3 seconds
   std::this_thread::sleep_for( std::chrono::seconds( 4 ) );
   assert( ! std::filesystem::exists( alive ) );
+
+  // unsatisfiable, with no cutoff: the bound is +INF
+  assert( s[ 5 ]->compute() == Solver::kInfeasible );
+  assert( s[ 5 ]->get_lb() == Inf< Solver::OFValue >() );
+
+  // the flags of the parameters, and the cutoff in the model
+  const std::filesystem::path echo( "fake-backend-echo" );
+  std::filesystem::remove( echo );
+  assert( s[ 6 ]->compute() == Solver::kOK );
+  {
+   std::ifstream f( echo );
+   std::vector< std::string > lines;
+   for( std::string l ; std::getline( f , l ) ; )
+    lines.push_back( l );
+   const auto after = [ & ]( const std::string & flag ,
+			     const std::string & value ) {
+    auto it = std::find( lines.begin() , lines.end() , flag );
+    return( ( it != lines.end() ) && ( ++it != lines.end() ) &&
+	    ( *it == value ) );
+    };
+   const auto has = [ & ]( const std::string & l ) {
+    return( std::find( lines.begin() , lines.end() , l ) != lines.end() );
+    };
+   assert( after( "-p" , "4" ) && after( "-n" , "3" ) &&
+	   after( "-t" , "7000" ) && has( "-f" ) && has( "-i" ) &&
+	   has( "-s" ) && has( "constraint csp_obj <= -1;" ) );
+   }
+  std::filesystem::remove( echo );
+
+  // costs, 3 for x0 = 2 and 1 for x0 = 3; stopped by the time limit, the
+  // bound of the backend is get_lb()
+  std::vector< double > c = { 3 , 1 };
+  b.chg_costs( c , Block::Subset{ b.value_index( 0 , 2 ) ,
+				  b.value_index( 0 , 3 ) } );
+  assert( s[ 7 ]->compute() == Solver::kStopTime );
+  assert( s[ 7 ]->has_var_solution() && ( s[ 7 ]->get_ub() == 3 ) &&
+	  ( s[ 7 ]->get_lb() == 1 ) );
+
+  // stopped at the first solution, of value 1, well before the second
+  const auto t0 = std::chrono::steady_clock::now();
+  assert( s[ 8 ]->compute() == Solver::kCutOff );
+  assert( std::chrono::steady_clock::now() - t0 <
+	  std::chrono::seconds( 4 ) );
+  assert( ( s[ 8 ]->get_solution() == std::vector< int >( { 3 , 1 , 4 , 2 } ) )
+	  && ( s[ 8 ]->get_ub() == 1 ) &&
+	  ( s[ 8 ]->get_first_solution_time() < 4 ) );
+
+  // the cutoff refuted after a change of the costs alone: the solution of
+  // before, at the new costs, which is the warm start of the model
+  const std::filesystem::path first( "fake-backend-first" );
+  std::filesystem::remove( first );
+  assert( s[ 9 ]->compute() == Solver::kOK );
+  assert( s[ 9 ]->get_ub() == 3 );
+  c = { 4 };
+  b.chg_costs( c , Block::Subset{ b.value_index( 0 , 2 ) } );
+  assert( s[ 9 ]->compute() == Solver::kCutOff );
+  assert( ( s[ 9 ]->get_lb() == 3 ) && s[ 9 ]->has_var_solution() &&
+	  ( s[ 9 ]->get_solution() == std::vector< int >( { 2 , 4 , 1 , 3 } ) )
+	  && ( s[ 9 ]->get_ub() == 4 ) );
+  {
+   std::ifstream f( first );
+   std::ostringstream m;
+   m << f.rdbuf();
+   assert( ( m.str().find( "warm_start([x0,x1,x2,x3],[2,4,1,3])" ) !=
+	     std::string::npos ) &&
+	   ( m.str().find( "constraint csp_obj <= 2;" ) !=
+	     std::string::npos ) );
+   }
+  std::filesystem::remove( first );
+  c = { 0 , 0 };
+  b.chg_costs( c , Block::Subset{ b.value_index( 0 , 2 ) ,
+				  b.value_index( 0 , 3 ) } );
   }
 
  bsc->clear();
