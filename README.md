@@ -25,16 +25,21 @@ groups the variables may be dealt out to. Its solutions are vectors of
 values, one per variable, which it checks against the constraints and whose
 objective value it computes. Its abstract representation is one integer
 variable per variable, bounded by its current domain, and one constraint per
-active hard constraint, the global ones carrying a check of an assignment
-and, where a cheap one is valid, a linear relaxation; on request, it also
-has a binary indicator per value, with the Objective of the costs of the
-values. Out of the groups of the variables, `set_structure()` builds one
-sub-`CSPBlock` per group, with copies of the variables a constraint shares
-with another group, and the rows that tie the copies to their originals in
-the father, which a `LagrangianDualSolver` dualizes into a Lagrangian
-decomposition. The tool `smspp_cwgen` writes random crosswords with a planted
-fill whose groups are the slots, on which the battery `batch-structure` of
-`tests/CSPBlock` compares that decomposition with the optimum.
+constraint, relaxed unless it is active and hard, the global ones carrying a
+check of an assignment and, where a cheap one is valid, a linear
+relaxation; on request, it also has a binary indicator per value, fixed to
+0 for the values out of the domain, with the Objective of the costs of the
+values. The current domains are the source of truth: a change of them moves
+the bounds and the fixings, and a bound, a fixing or a term of the Objective
+set by someone else (e.g., a branching or a Lagrangian dual) is brought into
+the domains and the costs. Out of the groups of the variables,
+`set_structure()` builds one sub-`CSPBlock` per group, with copies of the
+variables a constraint shares with another group, and the rows that tie the
+copies to their originals in the father, which a `LagrangianDualSolver`
+dualizes into a Lagrangian decomposition. The tool `smspp_cwgen` writes
+random crosswords with a planted fill whose groups are the slots, on which
+the battery `batch-structure` of `tests/CSPBlock` compares that
+decomposition with the optimum.
 
 A `CSPBlock` is read from a subset of FlatZinc, the language into which
 MiniZinc flattens a model for a solver (the documentation of `load()` lists

@@ -144,6 +144,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the current domains of `CSPBlock` and their abstract view are one source
+  of truth in both directions: `add_Modification()` brings the fixing and
+  the unfixing of the ColVariable of a variable or of an indicator, and a
+  change of the bounds of a box, into the current domain by `chg_domains()`
+  with an eDryRun `issueAMod` (an indicator fixed to 0 removes its value, to
+  1 assigns it, and the unfixing gives back the domain beneath the view,
+  holes included), while `chg_domains()`, `add_values()` and
+  `CSPBlockChange::apply()` write the min and the max of the new domain
+  into the box and fix to 0 the indicators of the values out of it, which
+  `generate_abstract_variables()` does for the holes too; with a structure,
+  `chg_domains()` of the father goes to the sub-Block of each variable and
+  to its copies; any other change of an abstract Variable, Constraint or
+  Objective of the `CSPBlock` made by someone else throws, where it was lost
+  in silence; `add_variables()` throws once the abstract Variable are
+  generated, where `var()` and `set_abstract_solution()` went past them
+
 - once the abstract Objective is generated, `CSPBlock::chg_active()`,
   `chg_weights()` and `add_constraints()` refuse, by `std::logic_error`
   and changing nothing, to make an active soft constraint, whose weight has

@@ -35,6 +35,8 @@
 #include <thread>
 #include <vector>
 
+#include "AbstractChange.h"
+#include "AbstractPath.h"
 #include "BlockSolverConfig.h"
 #include "ColVariableSolution.h"
 #include "CSPBlock.h"
@@ -56,6 +58,13 @@ using namespace SMSpp_di_unipi_it;
 
 using v_int = CSPBlock::v_int;
 
+/// a CSPBlock whose abstract rows are in view, for the tests that change
+/// them from outside
+
+struct ViewCSPBlock : public CSPBlock {
+ using CSPBlock::v_lin;
+ };
+
 /*--------------------------------------------------------------------------*/
 /*------------------------------ FUNCTIONS ---------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -76,6 +85,23 @@ static bool throws( const std::function< void( void ) > & call )
   call();
   }
  catch( std::invalid_argument & ) {
+  return( true );
+  }
+ return( false );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// true if the call throws std::logic_error, std::invalid_argument aside
+
+static bool refuses( const std::function< void( void ) > & call )
+{
+ try {
+  call();
+  }
+ catch( std::invalid_argument & ) {
+  return( false );
+  }
+ catch( std::logic_error & ) {
   return( true );
   }
  return( false );
@@ -645,6 +671,55 @@ static void test_changes( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the box of the ColVariable \p x, nullptr if it has none
+
+static const BoxConstraint * box_of( const ColVariable & x )
+{
+ for( Block::Index j = 0 ; j < x.get_num_active() ; ++j )
+  if( auto bx = dynamic_cast< const BoxConstraint * >( x.get_active( j ) ) )
+   return( bx );
+ return( nullptr );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the current domains of \p b against their abstract view [see the class
+/// CSPBlock]: with the indicators each domain is the values within the box
+/// whose indicator is not fixed to 0, the value of a fixed ColVariable or of
+/// an indicator fixed to 1 alone; without them it is within that set
+
+static void check_view( CSPBlock & b )
+{
+ auto & x = b.get_abstract_variables();
+ const auto & y = b.get_indicators();
+ const auto & start = b.get_universes().starts();
+ const auto & val = b.get_universes().values();
+ for( Block::Index i = 0 ; i < x.size() ; ++i ) {
+  const auto bx = box_of( x[ i ] );
+  assert( bx );
+  v_int view;
+  for( auto s = start[ i ] ; s < start[ i + 1 ] ; ++s ) {
+   bool in = ( bx->get_lhs() <= val[ s ] ) && ( val[ s ] <= bx->get_rhs() );
+   if( x[ i ].is_fixed() )
+    in = in && ( std::lround( x[ i ].get_value() ) == val[ s ] );
+   if( ! y.empty() ) {
+    in = in && ! ( y[ s ].is_fixed() && ( y[ s ].get_value() < 0.5 ) );
+    for( auto t = start[ i ] ; t < start[ i + 1 ] ; ++t )
+     if( ( t != s ) && y[ t ].is_fixed() && ( y[ t ].get_value() > 0.5 ) )
+      in = false;
+    }
+   if( in )
+    view.push_back( val[ s ] );
+   }
+  const auto d = b.get_domain( i );
+  if( y.empty() )
+   assert( std::includes( view.begin() , view.end() , d.begin() ,
+			  d.end() ) );
+  else
+   assert( d == view );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /// generates the abstract representation and checks it against the physical
 /** Builds the abstract Variable and Constraint of \p b, then, for each
  * assignment in \p cases, sets the values of the ColVariable and checks that
@@ -658,6 +733,7 @@ static void check_abstract( CSPBlock & b , const std::vector< v_int > & cases )
  b.generate_abstract_variables();
  b.generate_abstract_constraints();
  assert( b.get_abstract_variables().size() == b.get_number_variables() );
+ check_view( b );
 
  auto & var = b.get_abstract_variables();
  for( const auto & a : cases ) {
@@ -899,6 +975,128 @@ static void test_abstract( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the Change \p ch applied to \p b, then its undo: the domains of the
+/// first two variables are \p d0 and \p d1 after it, and those of before
+/// after the undo, the view being checked each time
+
+static void undone( CSPBlock & b , Change && ch , const v_int & d0 ,
+		    const v_int & d1 )
+{
+ const auto o0 = b.get_domain( 0 ) , o1 = b.get_domain( 1 );
+ // the abstract side is changed by someone else than the CSPBlock
+ std::unique_ptr< Change > undo( ch.apply( & b , true , eNoBlck ,
+					   eModBlck ) );
+ assert( ( b.get_domain( 0 ) == d0 ) && ( b.get_domain( 1 ) == d1 ) );
+ check_view( b );
+ assert( undo );
+ delete undo->apply( & b , false , eNoBlck , eModBlck );
+ assert( ( b.get_domain( 0 ) == o0 ) && ( b.get_domain( 1 ) == o1 ) );
+ check_view( b );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the CSPBlockMod of the last change seen by \p fs, of type eChgDomain,
+/// says \p c
+
+static void last_domain_mod( FakeSolver & fs , Modification::ModConcern c )
+{
+ std::shared_ptr< CSPBlockMod > last;
+ fs.lock_Modification_list();
+ for( auto & mod : fs.get_Modification_list() )
+  if( auto cm = std::dynamic_pointer_cast< CSPBlockMod >( mod ) )
+   last = cm;
+ fs.get_Modification_list().clear();
+ fs.unlock_Modification_list();
+ assert( last && ( last->type() == CSPBlockMod::eChgDomain ) &&
+	 ( last->changes() == c ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the current domains and their abstract view, one source of truth in
+/// both directions: the abstract changes of a branching reach the domains,
+/// with their undo, and the changes of the domains reach the box and the
+/// fixings; without and with the indicators, a hole in the first domain
+
+static void test_domain_views( void )
+{
+ using M = Modification;
+ const v_int u = { 1 , 2 , 3 , 4 };
+ for( const bool ind : { false , true } ) {
+  ViewCSPBlock b;
+  b.load( { u , u } , { CSPBlock::kLinear } , { { 0 , 1 } } ,
+	  { { 1 , 1 , CSPBlock::kLE , 6 } } );
+  b.chg_domains( Block::Subset{ 0 } , { { 1 , 3 , 4 } } );
+  FakeSolver fs;
+  b.register_Solver( & fs );
+  SimpleConfiguration< int > cind( ind ? 1 : 0 );
+  b.generate_abstract_variables( & cind );
+  b.generate_abstract_constraints();
+  check_view( b );
+  auto & x = b.get_abstract_variables();
+  const AbstractPath px( & x[ 0 ] , & b );
+
+  // a bound of the box, and the hole stays
+  undone( b , AbstractChange( AbstractChange::eChgUB , { 3 } , { px } ) ,
+	  { 1 , 3 } , u );
+  // a fixing, its undo giving the holes back, and a fixing to a hole
+  undone( b , AbstractChange( AbstractChange::eFixX , { 3 } , { px } ) ,
+	  { 3 } , u );
+  undone( b , AbstractChange( AbstractChange::eFixX , { 2 } , { px } ) ,
+	  {} , u );
+  // a branching on the domains: the box and the fixings follow
+  undone( b , CSPBlockChange( CSPBlockChange::eRemove , { 1 } , { 1 } ) ,
+	  { 1 , 3 , 4 } , { 2 , 3 , 4 } );
+  undone( b , CSPBlockChange( CSPBlockChange::eAssign , { 1 } , { 3 } ) ,
+	  { 1 , 3 , 4 } , { 3 } );
+
+  if( ind ) {
+   // the indicators: to 0 removes the value, to 1 assigns it, and the
+   // change of the domain says exactly what it does
+   auto & y = b.get_indicators();
+   const AbstractPath p1( & y[ b.value_index( 0 , 1 ) ] , & b );
+   const AbstractPath p4( & y[ b.value_index( 0 , 4 ) ] , & b );
+   fs.lock_Modification_list();
+   fs.get_Modification_list().clear();
+   fs.unlock_Modification_list();
+   std::unique_ptr< Change > undo(
+    AbstractChange( AbstractChange::eFixX , { 0 } , { p1 } ).apply( & b ,
+			      true , eNoBlck , eModBlck ) );
+   assert( b.get_domain( 0 ) == v_int( { 3 , 4 } ) );
+   last_domain_mod( fs , M::eModPhys | M::eRegnShrink );
+   check_view( b );
+   delete undo->apply( & b , false , eNoBlck , eModBlck );
+   last_domain_mod( fs , M::eModPhys | M::eRegnGrow );
+   undone( b , AbstractChange( AbstractChange::eFixX , { 1 } , { p4 } ) ,
+	   { 4 } , u );
+   // the hole is fixed to 0 from the generation on
+   assert( y[ b.value_index( 0 , 2 ) ].is_fixed() );
+   assert( refuses( [ & ]() { b.add_values( { 1 } , { { 5 } } ); } ) );
+   }
+  else {
+   // new values join the domain and the box
+   b.add_values( { 1 , 0 } , { { 5 } , { 0 } } );
+   assert( ( b.get_domain( 0 ) == v_int( { 0 , 1 , 3 , 4 } ) ) &&
+	   ( b.get_domain( 1 ) == v_int( { 1 , 2 , 3 , 4 , 5 } ) ) );
+   check_view( b );
+   assert( ( box_of( x[ 0 ] )->get_lhs() == 0 ) &&
+	   ( box_of( x[ 1 ] )->get_rhs() == 5 ) );
+   }
+
+  // a domain written by the physical side moves the box, and unfixes
+  b.chg_domains( Block::Subset{ 0 } , { { 3 , 4 } } );
+  check_view( b );
+  assert( ( box_of( x[ 0 ] )->get_lhs() == 3 ) &&
+	  ( box_of( x[ 0 ] )->get_rhs() == 4 ) );
+
+  // what the physical representation cannot follow throws, and so does a
+  // variable that would have no ColVariable
+  assert( refuses( [ & ]() { b.v_lin[ 0 ].set_rhs( 5 ); } ) );
+  assert( refuses( [ & ]() { b.add_variables( { u } ); } ) );
+  b.unregister_Solver( & fs );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the 4 queens in FlatZinc, as MiniZinc would flatten it [see battery.cpp]
 
 static std::string queens4( void )
@@ -1071,23 +1269,6 @@ static void test_backend_process( void )
  }
 
 /*--------------------------------------------------------------------------*/
-/// true if the call throws std::logic_error, std::invalid_argument aside
-
-static bool refuses( const std::function< void( void ) > & call )
-{
- try {
-  call();
-  }
- catch( std::invalid_argument & ) {
-  return( false );
-  }
- catch( std::logic_error & ) {
-  return( true );
-  }
- return( false );
- }
-
-/*--------------------------------------------------------------------------*/
 
 static void test_structure( void )
 {
@@ -1136,13 +1317,37 @@ static void test_structure( void )
  assert( refuses( [ & ]() { b.set_variable_groups( { 0 , 0 , 0 , 0 , 0 } );
    } ) );
  assert( refuses( [ & ]() {
-  b.chg_domains( Block::Subset{ 0 } , { { 1 } } ); } ) );
- assert( refuses( [ & ]() {
   b.chg_active( false , Block::Range( 0 , 1 ) ); } ) );
 
+ // the generation with a Solver attached issues nothing that the CSPBlock
+ // has to follow
+ FakeSolver fb;
+ b.register_Solver( & fb );
  b.generate_abstract_variables();
  b.generate_abstract_constraints();
  b.generate_objective();
+
+ // a domain of the father goes to the sub-Block of its variable and to the
+ // copy of it, and so do their views
+ b.chg_domains( Block::Subset{ 2 } , { { 1 , 2 } } );
+ assert( ( s0.get_domain( 1 ) == v_int( { 1 , 2 } ) ) &&
+	 ( s1.get_domain( 3 ) == v_int( { 1 , 2 } ) ) );
+ check_view( s0 );
+ check_view( s1 );
+ b.chg_domains( Block::Subset{ 2 } , { let } );
+ assert( ( s0.get_domain( 1 ) == let ) && ( s1.get_domain( 3 ) == let ) );
+
+ // a fixing of an indicator of a sub-Block is its own, and goes up
+ {
+  const AbstractPath py( & s1.get_indicators()[ 1 ] , & s1 );
+  std::unique_ptr< Change > undo( AbstractChange( AbstractChange::eFixX ,
+   { 0 } , { py } ).apply( & s1 , true , eNoBlck , eModBlck ) );
+  assert( s1.get_domain( 0 ) == v_int( { 1 } ) );
+  check_view( s1 );
+  delete undo->apply( & s1 , false , eNoBlck , eModBlck );
+  assert( s1.get_domain( 0 ) == v_int( { 1 , 2 } ) );
+  }
+ b.unregister_Solver( & fb );
  assert( b.get_abstract_variables().empty() && b.get_indicators().empty() );
  assert( ( s0.get_indicators().size() == 2 + 3 + 3 ) &&
 	 ( s1.get_indicators().size() == 2 + 3 + 3 + 3 ) );
@@ -1363,6 +1568,7 @@ int main( void )
  test_modifications();
  test_changes();
  test_abstract();
+ test_domain_views();
  test_structure();
  test_soft_refusal();
  test_table_solver();

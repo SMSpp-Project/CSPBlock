@@ -771,9 +771,10 @@ class CSPBlock : public Block
  *
  * These methods change the physical representation of the CSPBlock,
  * issuing the CSPBlockMod [see below] as \p issueMod says [see
- * Observer::make_par()]; they do not change the abstract representation,
- * which, if generated, stays as it was built [see
- * generate_abstract_constraints()]. Nothing is ever removed, so that
+ * Observer::make_par()], and, where it has a view of the change [see the
+ * class], the abstract representation, if generated, as \p issueAMod says,
+ * an eDryRun one meaning that it has been changed already [see
+ * add_Modification()]. Nothing is ever removed, so that
  * the indices of the variables, of the slots and of the constraints never
  * change for those that are there, and a Modification can be read after
  * other ones have been issued.
@@ -787,12 +788,20 @@ class CSPBlock : public Block
   * otherwise, together with \p domains. The CSPBlockSbstMod issued has
   * type eChgDomain and the variables whose domains do change, and it says
   * that the feasible region shrinks if a value has been removed and that
-  * it grows if one has been added. An exception is thrown, and nothing
-  * changes, if a variable is not there, is repeated, or a value is not in
-  * its universe. */
+  * it grows if one has been added. The abstract representation follows
+  * [see the class]: the box of each variable gets the min and the max of
+  * its new domain, the indicators of the values out of it are fixed to 0
+  * and those of the values in it unfixed, and its ColVariable is unfixed
+  * unless the new domain is its value alone. With an eDryRun \p issueAMod
+  * only the current domains change, and the domains beneath the abstract
+  * view stay, so that the undo of the abstract change gives them back. With
+  * a structure, the new domain of a variable goes to the sub-Block of its
+  * group and to each copy of it, which change their own representations.
+  * An exception is thrown, and nothing changes, if a variable is not there,
+  * is repeated, or a value is not in its universe. */
 
  void chg_domains( Subset && nms , v_v_int && domains , bool ordered = false ,
-		   ModParam issueMod = eNoBlck );
+		   ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// changes the current domains of the variables in the Range
@@ -800,7 +809,7 @@ class CSPBlock : public Block
   * the new domain of the variable i being \p domains[ i - rng.first ]. */
 
  void chg_domains( v_v_int && domains , Range rng = INFRange ,
-		   ModParam issueMod = eNoBlck );
+		   ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// adds values to the universes of the variables in the Subset
@@ -808,22 +817,43 @@ class CSPBlock : public Block
   * nms[ k ] of the Subset \p nms, and to its current domain, with cost 0;
   * the values already in the universe are left as they are. The slots of
   * the values after them move, the slot of a value being its position in
-  * the universes [see value_index()]. The CSPBlockSbstMod issued has type
-  * eAddValues and the variables whose universes do grow. An exception is
-  * thrown, and nothing changes, if a variable is not there or is repeated,
-  * or if \p values is shorter than \p nms. */
+  * the universes [see value_index()]; hence a CSPBlockMod by slot queued
+  * before the eAddValues one refers to the slots as they were, and whoever
+  * reads them takes the eAddValues one as making them stale. The
+  * CSPBlockSbstMod issued has type eAddValues and the variables whose
+  * universes do grow, and the box of each of them gets the min and the max
+  * of its new domain, as with chg_domains(). An exception is thrown, and
+  * nothing changes, if a variable is not there or is repeated, or if \p
+  * values is shorter than \p nms, and std::logic_error if there are
+  * indicators, which cannot follow the change. */
 
  void add_values( Subset && nms , v_v_int && values ,
-		  ModParam issueMod = eNoBlck );
+		  ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// brings a change of the Objective into the costs of the values
- /** Extends Block::add_Modification(): a change of the coefficients of the
-  * abstract Objective [see generate_objective()], e.g., a Lagrangian term
-  * written there, is brought into the costs of the values of
-  * the physical representation, as chg_costs() with an eDryRun issueAMod
-  * would do, the Solver attached to the CSPBlock being told of it by the
-  * CSPBlockMod of eChgCost type; then the Modification goes on as usual. */
+ /// brings a change of the abstract representation into the physical one
+ /** Extends Block::add_Modification(): a change of the abstract
+  * representation of the CSPBlock that it has not made itself, i.e., whose
+  * concerns_Block() is true, is brought into the physical representation,
+  * the Solver attached to the CSPBlock being told of it by the CSPBlockMod
+  * that the setter issues, with an eDryRun issueAMod; then the
+  * Modification goes on as usual. These are:
+  *
+  * - the fixing and the unfixing of the ColVariable of a variable or of an
+  *   indicator, and a change of the bounds of a box, which give the current
+  *   domain of its variable as the view of the class says, by chg_domains()
+  *   [see the class]: e.g., the fixing of an indicator to 0 removes its
+  *   value, to 1 assigns it, and the unfixing gives the domain back;
+  *
+  * - a change of the coefficients of the abstract Objective [see
+  *   generate_objective()], e.g., a Lagrangian term written there, which is
+  *   a change of the costs of the values, by chg_costs().
+  *
+  * Any other change of an abstract Variable, Constraint or Objective of the
+  * CSPBlock, e.g., of the side of a row, throws std::logic_error, since the
+  * physical representation would lose it. A Modification issued by the
+  * CSPBlock itself, or by a sub-Block, which has digested it already, goes
+  * on untouched. */
 
  void add_Modification( sp_Mod mod , ChnlName chnl = 0 ) override;
 
@@ -919,7 +949,9 @@ class CSPBlock : public Block
   * the group of each new one, otherwise it must be empty. The
   * CSPBlockRngdMod issued has type eAddVariables and the Range of the
   * indices of the new variables. An exception is thrown, and nothing is
-  * added, if a universe is empty or the groups are wrong. */
+  * added, if a universe is empty or the groups are wrong, and
+  * std::logic_error once the abstract Variable are generated, which have
+  * no ColVariable for a new variable [see generate_abstract_variables()]. */
 
  void add_variables( v_v_int && universes , v_int && groups = {} ,
 		     ModParam issueMod = eNoBlck );
@@ -1012,6 +1044,30 @@ class CSPBlock : public Block
 		  double weight ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes the current domain of the i-th variable into the abstract
+ /// representation, as \p issueAMod says, and makes it the domain beneath
+
+ void sync_abstract( Index i , ModParam issueAMod );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the current domain of the i-th variable that the abstract view gives
+ /// to the domain beneath it, one flag per value of its universe
+
+ [[nodiscard]] v_flag abstract_domain( Index i ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// brings a change of the abstract Variable and Constraint into the
+ /// current domains, returning false if \p mod is not one of them
+
+ bool digest_domain_Modification( const sp_Mod & mod , ChnlName chnl );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// brings a change of the abstract Objective into the costs, returning
+ /// false if \p mod is not one of it
+
+ bool digest_cost_Modification( const sp_Mod & mod , ChnlName chnl );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// throws exception, from \p method, if the CSPBlock has a structure
 
  void check_no_structure( const char * method ) const;
@@ -1048,6 +1104,10 @@ class CSPBlock : public Block
  RaggedArray v_universe;  ///< the universes of the variables, sorted
 
  v_flag v_domain;         ///< 1 for each slot in the current domain
+
+ /// 1 for each slot in the domain beneath the abstract view [see the
+ /// class], empty until the abstract Variable are generated
+ v_flag v_base;
 
  v_dbl v_costs;           ///< the cost of each slot
 
