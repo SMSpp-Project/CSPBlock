@@ -695,6 +695,15 @@ class CSPBlock : public Block
  [[nodiscard]] bool is_satisfied( Index k , std::span< const int > a ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns true if the abstract ColVariable satisfy the k-th constraint
+ /** As is_satisfied(), for the current values of the ColVariable of the
+  * scope of the k-th constraint, rounded to the nearest integers, which is
+  * all it reads, so that it costs the size of the scope; the abstract
+  * Variable must be there [see generate_abstract_variables()]. */
+
+ [[nodiscard]] bool is_satisfied_abstract( Index k ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// returns true if the values in \p a are a feasible solution
  /** Returns true if each value in \p a, one per variable of the CSPBlock,
   * is in the current domain of its variable and the values satisfy every
@@ -712,11 +721,12 @@ class CSPBlock : public Block
   * checks the abstract representation [see generate_abstract_constraints()]
   * at the current values of its ColVariable: it compute()s and feasible()s
   * the box of each variable and each generated abstract Constraint, and
-  * returns their conjunction; an exception is thrown if the abstract
-  * constraints are not generated yet. The two differ from
-  * is_feasible( std::span ) only where the physical representation is richer
-  * than the abstract one, i.e., a current domain with holes, which the box
-  * widens to its min..max, and a soft constraint, which is not generated. */
+  * returns their conjunction, the relaxed ones left out; an exception is
+  * thrown if the abstract constraints are not generated yet. The two differ
+  * from is_feasible( std::span ) only where the physical representation is
+  * richer than the abstract one [see the class], i.e., a current domain
+  * with holes without the indicators, which the box widens to its min..max,
+  * and a constraint added after the generation [see add_constraints()]. */
 
  bool is_feasible( bool useabstract = false ,
 		   Configuration * fsbc = nullptr ) override;
@@ -747,6 +757,28 @@ class CSPBlock : public Block
 
  Solution * get_Solution( Configuration * solc = nullptr ,
 			  bool emptys = true ) override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns true if the solution in the Solution is feasible
+ /** Returns true if \p sol is a ColVariableSolution [see get_Solution()]
+  * whose values of the ColVariable of the variables, rounded to the nearest
+  * integers, are a feasible solution of the physical representation [see
+  * is_feasible( std::span )], which sees the holes of the current domains,
+  * the activity and the weights; with a structure the values are those of
+  * the sub-Block, and a copy must have the value of its original. The
+  * Variable of the CSPBlock are neither needed nor touched [see
+  * Block::is_sol_feasible()]; a Solution that holds a direction, or no
+  * value of the variables, is not feasible. */
+
+ bool is_sol_feasible( Solution * sol ,
+		       Configuration * fsbc = nullptr ) override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// is_sol_feasible() reads the Solution, the Variable are left alone
+
+ [[nodiscard]] bool is_sol_feasible_physical( void ) const override {
+  return( true );
+  }
 
 /*-------------------------- Methods for printing --------------------------*/
  /// prints the CSPBlock on an ostream with the given verbosity
@@ -889,10 +921,12 @@ class CSPBlock : public Block
   * is thrown if \p NWeight is shorter than \p rng or a weight is wrong
   * [see load()], and std::logic_error, nothing changing, if the abstract
   * Objective is there [see generate_objective()] and an active constraint
-  * would get a finite weight. */
+  * would get a finite weight. The abstract Constraint of each of them, if
+  * generated, is relaxed if it turns soft and enforced if it turns hard
+  * and is active, as \p issueAMod says. */
 
  void chg_weights( MF_dbl_sp NWeight , Range rng = INFRange ,
-		   ModParam issueMod = eNoBlck );
+		   ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// changes the weights of the constraints in the Subset
@@ -901,7 +935,7 @@ class CSPBlock : public Block
   * made to be otherwise, together with \p NWeight. */
 
  void chg_weights( MF_dbl_sp NWeight , Subset && nms , bool ordered = false ,
-		   ModParam issueMod = eNoBlck );
+		   ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// makes the constraints in the Range active or inactive
@@ -912,10 +946,12 @@ class CSPBlock : public Block
   * (inactive), the objective may go up (down) if a soft one does. If the
   * abstract Objective is there [see generate_objective()],
   * std::logic_error is thrown, nothing changing, when a soft constraint
-  * would turn active. */
+  * would turn active. The abstract Constraint of each of them, if
+  * generated, is relaxed if it turns inactive and enforced if it turns
+  * active and is hard, as \p issueAMod says. */
 
  void chg_active( bool active , Range rng = INFRange ,
-		  ModParam issueMod = eNoBlck );
+		  ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// makes the constraints in the Subset active or inactive
@@ -924,7 +960,7 @@ class CSPBlock : public Block
   * be otherwise. */
 
  void chg_active( bool active , Subset && nms , bool ordered = false ,
-		  ModParam issueMod = eNoBlck );
+		  ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// adds the given constraints after the existing ones
@@ -934,7 +970,10 @@ class CSPBlock : public Block
   * CSPBlockRngdMod issued has type eAddConstraints and the Range of the
   * indices of the new constraints. An exception is thrown, and nothing is
   * added, if any of them is wrong, and std::logic_error if the abstract
-  * Objective is there [see generate_objective()] and a weight is finite. */
+  * Objective is there [see generate_objective()] and a weight is finite.
+  * A constraint added after generate_abstract_constraints() is not in the
+  * abstract representation, which is then a relaxation of the physical one
+  * [see is_feasible( bool )]. */
 
  void add_constraints( v_int && kinds , v_v_int && scopes ,
 		       v_v_int && params , v_dbl && weights = {} ,
@@ -1035,6 +1074,19 @@ class CSPBlock : public Block
  /// changes the activity of the k-th constraint, returning what changes
 
  Modification::ModConcern set_active( Index k , bool active );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// relaxes the abstract Constraint of the k-th constraint, if any, unless
+ /// it is active and hard, as \p issueAMod says
+
+ void relax_abstract( Index k , ModParam issueAMod );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// true if the values that \p val gives, the j-th one to the j-th entry
+ /// of the scope, satisfy the k-th constraint
+
+ template< class Val >
+ [[nodiscard]] bool satisfied( Index k , Val && val ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// throws, from \p method, if the k-th constraint would be active and
@@ -1175,6 +1227,9 @@ class CSPBlock : public Block
  std::vector< FRowConstraint > v_link_c;  ///< the rows tying the sub-Block
 
  FRealObjective f_obj;  ///< the costs of the values, with the indicators
+
+ /// the abstract Constraint of each constraint, nullptr if it has none
+ std::vector< Constraint * > v_cns;
 
 /*----------------------- PRIVATE PART OF THE CLASS ------------------------*/
 

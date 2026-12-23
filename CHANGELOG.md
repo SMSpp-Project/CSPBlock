@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `CSPBlock::is_sol_feasible()`, which reads the `ColVariableSolution` and
+  checks its rounded values against the physical representation (holes,
+  activity and weights included) without touching the Variable, and
+  `is_sol_feasible_physical()`, true, so that `LagBFunction::check_Solution()`
+  no longer writes into the Variable; `CSPBlock::is_satisfied_abstract()`,
+  the check of one constraint at the ColVariable of its scope, which
+  `CSPConstraint::compute()` calls, so that `is_feasible( true )` costs the
+  sum of the scopes in place of n times the number of the constraints
+
 - `FlatZincCSPSolver::driver_found()`, true if the executable of
   `strFlatZincSolver` is installed, and `FlatZincCSPSolver::backend_args()`,
   the arguments passed to the backend
@@ -143,6 +152,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [see `shim/boost_process_v1.hpp.in`]
 
 ### Fixed
+
+- `generate_abstract_constraints()` builds an abstract Constraint for every
+  constraint, relaxed unless it is active and hard, and `chg_active()` and
+  `chg_weights()` relax or enforce it, as their `issueAMod` says, while a
+  relaxation or an enforcement of it made from outside is brought into the
+  activity; `is_feasible( true )` leaves the relaxed ones out, so that the
+  abstract check no longer goes stale after a change of the activity or of
+  the weights, nor misses a constraint that was inactive at the generation
 
 - the current domains of `CSPBlock` and their abstract view are one source
   of truth in both directions: `add_Modification()` brings the fixing and

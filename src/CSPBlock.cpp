@@ -1219,6 +1219,7 @@ void CSPBlock::guts_of_destructor( void )
  Constraint::clear( v_channel );
  Constraint::clear( v_link_c );
  f_obj.clear();
+ std::vector< Constraint * >().swap( v_cns );
  reset_objective();
  reset_static_constraints();
  reset_static_variables();
@@ -1696,14 +1697,12 @@ void CSPBlock::generate_abstract_constraints( Configuration * stcc )
   return( vars );
   };
 
- // an active and hard constraint is in exactly one of the groups below, by
- // its kind, and, for a kLinear, by its operator; a soft or inactive one is
- // not in the abstract representation [see the class comment]. Count first,
- // so each vector is resized once and its :Constraint never move
+ // each constraint is in exactly one of the groups below, by its kind,
+ // and, for a kLinear, by its operator; a soft or inactive one is relaxed
+ // [see the class comment]. Count first, so each vector is resized once and
+ // its :Constraint never move
  Index n_lin = 0 , n_ne = 0 , n_ad = 0 , n_tb = 0 , n_el = 0 , n_cu = 0;
  for( Index k = 0 ; k < m ; ++k ) {
-  if( ( ! v_active[ k ] ) || ( ! is_hard( k ) ) )
-   continue;
   switch( v_kind[ k ] ) {
    case( kLinear ): {
     const auto p = get_parameters()[ k ];
@@ -1728,10 +1727,8 @@ void CSPBlock::generate_abstract_constraints( Configuration * stcc )
 
  // fill the groups; the counters now index into the resized vectors
  Index i_lin = 0 , i_ne = 0 , i_ad = 0 , i_tb = 0 , i_el = 0 , i_cu = 0;
+ v_cns.assign( m , nullptr );
  for( Index k = 0 ; k < m ; ++k ) {
-  if( ( ! v_active[ k ] ) || ( ! is_hard( k ) ) )
-   continue;
-
   switch( v_kind[ k ] ) {
    case( kLinear ): {
     const auto s = get_scopes()[ k ];
@@ -1741,7 +1738,7 @@ void CSPBlock::generate_abstract_constraints( Configuration * stcc )
 
     if( op == kNE ) {       // not a single row: an abstract verifier only
      v_ne[ i_ne ].set_data( this , k , distinct_scope( k ) );
-     ++i_ne;
+     v_cns[ k ] = & v_ne[ i_ne++ ];
      break;
      }
 
@@ -1764,28 +1761,30 @@ void CSPBlock::generate_abstract_constraints( Configuration * stcc )
      fr.set_rhs( double( b ) , eNoBlck );
      }
     fr.set_function( new LinearFunction( std::move( pairs ) ) , eNoBlck );
-    ++i_lin;
+    v_cns[ k ] = & v_lin[ i_lin++ ];
     break;
     }
    case( kAllDifferent ):
     v_alldiff[ i_ad ].set_data( this , k , distinct_scope( k ) );
-    ++i_ad;
+    v_cns[ k ] = & v_alldiff[ i_ad++ ];
     break;
    case( kExtension ):
    case( kConflicts ):
     v_table[ i_tb ].set_data( this , k , distinct_scope( k ) );
-    ++i_tb;
+    v_cns[ k ] = & v_table[ i_tb++ ];
     break;
    case( kElement ):
     v_element[ i_el ].set_data( this , k , distinct_scope( k ) );
-    ++i_el;
+    v_cns[ k ] = & v_element[ i_el++ ];
     break;
    case( kCumulative ):
     v_cumul[ i_cu ].set_data( this , k , distinct_scope( k ) );
-    ++i_cu;
+    v_cns[ k ] = & v_cumul[ i_cu++ ];
     break;
    default: break;
    }
+  if( v_cns[ k ] && ! ( v_active[ k ] && is_hard( k ) ) )
+   v_cns[ k ]->relax( true , eNoMod );
   }
 
  if( ! v_lin.empty() )     add_static_constraint( v_lin , "lin" );
@@ -1997,12 +1996,9 @@ void CSPBlock::check_assignment( std::span< const int > a ,
 
 /*--------------------------------------------------------------------------*/
 
-bool CSPBlock::is_satisfied( Index k , std::span< const int > a ) const
+template< class Val >
+bool CSPBlock::satisfied( Index k , Val && val ) const
 {
- check_assignment( a , "is_satisfied" );
- if( k >= get_number_constraints() )
-  throw( std::invalid_argument( "CSPBlock::is_satisfied: constraint " +
-				std::to_string( k ) + " does not exist" ) );
  const auto s = v_scope[ k ];
  const auto p = v_param[ k ];
  const auto n = s.size();
@@ -2013,7 +2009,7 @@ bool CSPBlock::is_satisfied( Index k , std::span< const int > a ) const
    bool found = false;
    for( std::size_t t = 0 ; ( ! found ) && ( t < p.size() ) ; t += n ) {
     std::size_t i = 0;
-    while( ( i < n ) && ( a[ s[ i ] ] == p[ t + i ] ) )
+    while( ( i < n ) && ( val( i ) == p[ t + i ] ) )
      ++i;
     found = ( i == n );
     }
@@ -2022,7 +2018,7 @@ bool CSPBlock::is_satisfied( Index k , std::span< const int > a ) const
   case( kLinear ): {
    long long lhs = 0;
    for( std::size_t i = 0 ; i < n ; ++i )
-    lhs += ( long long ) p[ i ] * a[ s[ i ] ];
+    lhs += ( long long ) p[ i ] * val( i );
    const long long b = p[ n + 1 ];
    switch( p[ n ] ) {
     case( kLE ): return( lhs <= b );
@@ -2033,16 +2029,16 @@ bool CSPBlock::is_satisfied( Index k , std::span< const int > a ) const
   case( kAllDifferent ): {
    v_int v;
    v.reserve( n );
-   for( auto i : s )
-    v.push_back( a[ i ] );
+   for( std::size_t i = 0 ; i < n ; ++i )
+    v.push_back( val( i ) );
    std::sort( v.begin() , v.end() );
    return( std::adjacent_find( v.begin() , v.end() ) == v.end() );
    }
   case( kElement ): {
-   const long long idx = ( long long ) a[ s[ 0 ] ] - p[ 0 ];
+   const long long idx = ( long long ) val( 0 ) - p[ 0 ];
    if( ( idx < 0 ) || ( idx >= ( long long ) n - 2 ) )
     return( false );
-   return( a[ s[ 2 + idx ] ] == a[ s[ 1 ] ] );
+   return( val( 2 + idx ) == val( 1 ) );
    }
   case( kCumulative ): {
    // the usage changes at the starts and at the ends of the tasks, the
@@ -2050,8 +2046,8 @@ bool CSPBlock::is_satisfied( Index k , std::span< const int > a ) const
    std::vector< std::pair< long long , long long > > ev;
    for( std::size_t j = 0 ; j < n ; ++j )
     if( p[ j ] && p[ n + j ] ) {
-     ev.emplace_back( a[ s[ j ] ] , p[ n + j ] );
-     ev.emplace_back( ( long long ) a[ s[ j ] ] + p[ j ] , - p[ n + j ] );
+     ev.emplace_back( val( j ) , p[ n + j ] );
+     ev.emplace_back( ( long long ) val( j ) + p[ j ] , - p[ n + j ] );
      }
    std::sort( ev.begin() , ev.end() );
    long long use = 0;
@@ -2063,6 +2059,31 @@ bool CSPBlock::is_satisfied( Index k , std::span< const int > a ) const
   default:
    return( false );
   }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool CSPBlock::is_satisfied( Index k , std::span< const int > a ) const
+{
+ check_assignment( a , "is_satisfied" );
+ if( k >= get_number_constraints() )
+  throw( std::invalid_argument( "CSPBlock::is_satisfied: constraint " +
+				std::to_string( k ) + " does not exist" ) );
+ const auto s = v_scope[ k ];
+ return( satisfied( k , [ & ]( std::size_t j ) { return( a[ s[ j ] ] ); } ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool CSPBlock::is_satisfied_abstract( Index k ) const
+{
+ if( k >= get_number_constraints() )
+  throw( std::invalid_argument( "CSPBlock::is_satisfied_abstract: "
+				"constraint " + std::to_string( k ) +
+				" does not exist" ) );
+ const auto s = v_scope[ k ];
+ return( satisfied( k , [ & ]( std::size_t j ) {
+  return( int( std::lround( v_var[ s[ j ] ].get_value() ) ) ); } ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2133,6 +2154,8 @@ bool CSPBlock::is_feasible( bool useabstract , Configuration * fsbc )
 
  const auto chk = []( auto & vec ) {
   for( auto & c : vec ) {
+   if( c.is_relaxed() )
+    continue;
    c.compute();
    if( ! c.feasible() )
     return( false );
@@ -2155,6 +2178,45 @@ Solution * CSPBlock::get_Solution( Configuration * , bool emptys )
  if( ! emptys )
   sol->read( this );
  return( sol );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool CSPBlock::is_sol_feasible( Solution * sol , Configuration * )
+{
+ const auto cs = dynamic_cast< const ColVariableSolution * >( sol );
+ if( ( ! cs ) || sol->is_direction() )
+  return( false );
+
+ // the values of the group "x", the first of each Block, rounded
+ const auto n = get_number_variables();
+ const auto x_of = []( const ColVariableSolution & c , Index l , int & v ) {
+  const auto & sv = c.get_static_variable_values();
+  if( sv.empty() || ( l >= sv.front().size() ) )
+   return( false );
+  v = int( std::lround( sv.front()[ l ] ) );
+  return( true );
+  };
+ v_int a( n );
+ if( f_structure == kNoStructure ) {
+  for( Index i = 0 ; i < n ; ++i )
+   if( ! x_of( *cs , i , a[ i ] ) )
+    return( false );
+  }
+ else {  // the sub-Block, a copy having the value of its original
+  const auto & ns = cs->get_nested_solutions();
+  if( ns.size() != v_Block.size() )
+   return( false );
+  for( Index i = 0 ; i < n ; ++i )
+   if( ! x_of( ns[ v_group[ i ] ] , v_local[ i ] , a[ i ] ) )
+    return( false );
+  for( const auto & [ g , v , l ] : v_copies ) {
+   int c = 0;
+   if( ( ! x_of( ns[ g ] , l , c ) ) || ( c != a[ v ] ) )
+    return( false );
+   }
+  }
+ return( is_feasible( std::span< const int >( a ) ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2676,8 +2738,22 @@ bool CSPBlock::digest_domain_Modification( const sp_Mod & mod ,
   if( const auto cm = dynamic_cast< const ConstraintMod * >( mod.get() ) ) {
    const auto bx = dynamic_cast< const BoxConstraint * >( cm->constraint() );
    if( ( ! bx ) || ( bx < v_box.data() ) ||
-       ( bx >= v_box.data() + v_box.size() ) )
-    return( false );
+       ( bx >= v_box.data() + v_box.size() ) ) {
+    // the relaxation of the Constraint of the catalogue is its activity,
+    // the enforcement of a soft one having no physical view
+    const auto it = std::find( v_cns.begin() , v_cns.end() ,
+			       cm->constraint() );
+    if( it == v_cns.end() )
+     return( false );
+    const Index k = Index( it - v_cns.begin() );
+    const bool enf = ( cm->type() == ConstraintMod::eEnforceConst );
+    if( ( ( ! enf ) && ( cm->type() != ConstraintMod::eRelaxConst ) ) ||
+	( enf && ( ! is_hard( k ) ) ) )
+     return( false );
+    chg_active( enf , Subset{ k } , true , make_par( eNoBlck , chnl ) ,
+		eDryRun );
+    return( true );
+    }
    const auto t = cm->type();
    if( ( t != RowConstraintMod::eChgLHS ) &&
        ( t != RowConstraintMod::eChgRHS ) &&
@@ -2857,7 +2933,7 @@ void CSPBlock::chg_costs( MF_dbl_sp NCost , Subset && nms , bool ordered ,
 /*--------------------------------------------------------------------------*/
 
 void CSPBlock::chg_weights( MF_dbl_sp NWeight , Range rng ,
-			    ModParam issueMod )
+			    ModParam issueMod , ModParam issueAMod )
 {
  check_no_structure( "CSPBlock::chg_weights" );
  rng.second = std::min( rng.second , Index( get_number_constraints() ) );
@@ -2882,6 +2958,7 @@ void CSPBlock::chg_weights( MF_dbl_sp NWeight , Range rng ,
   for( Index k = 0 ; k < nms.size() ; ++k ) {
    c |= weight_changes( v_weights[ nms[ k ] ] , nw[ k ] );
    v_weights[ nms[ k ] ] = nw[ k ];
+   relax_abstract( nms[ k ] , issueAMod );
    }
   }
 
@@ -2896,7 +2973,7 @@ void CSPBlock::chg_weights( MF_dbl_sp NWeight , Range rng ,
 /*--------------------------------------------------------------------------*/
 
 void CSPBlock::chg_weights( MF_dbl_sp NWeight , Subset && nms , bool ordered ,
-			    ModParam issueMod )
+			    ModParam issueMod , ModParam issueAMod )
 {
  check_no_structure( "CSPBlock::chg_weights" );
  if( nms.empty() )  // nothing to change
@@ -2922,6 +2999,7 @@ void CSPBlock::chg_weights( MF_dbl_sp NWeight , Subset && nms , bool ordered ,
    if( v_weights[ nms[ k ] ] != nw[ k ] ) {
     c |= weight_changes( v_weights[ nms[ k ] ] , nw[ k ] );
     v_weights[ nms[ k ] ] = nw[ k ];
+    relax_abstract( nms[ k ] , issueAMod );
     any = true;
     }
   if( ! any )
@@ -2934,6 +3012,18 @@ void CSPBlock::chg_weights( MF_dbl_sp NWeight , Subset && nms , bool ordered ,
   mod->set_changes( c );
   add_Modification( mod , Observer::par2chnl( issueMod ) );
   }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CSPBlock::relax_abstract( Index k , ModParam issueAMod )
+{
+ if( ( k >= v_cns.size() ) || ( ! v_cns[ k ] ) ||
+     ( ! not_dry_run( issueAMod ) ) )
+  return;
+ const bool relax = ! ( v_active[ k ] && is_hard( k ) );
+ if( v_cns[ k ]->is_relaxed() != relax )
+  v_cns[ k ]->relax( relax , un_ModBlock( issueAMod ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2952,7 +3042,8 @@ Modification::ModConcern CSPBlock::set_active( Index k , bool active )
 
 /*--------------------------------------------------------------------------*/
 
-void CSPBlock::chg_active( bool active , Range rng , ModParam issueMod )
+void CSPBlock::chg_active( bool active , Range rng , ModParam issueMod ,
+			   ModParam issueAMod )
 {
  check_no_structure( "CSPBlock::chg_active" );
  rng.second = std::min( rng.second , Index( get_number_constraints() ) );
@@ -2964,8 +3055,10 @@ void CSPBlock::chg_active( bool active , Range rng , ModParam issueMod )
  auto c = CSPBlockMod::changes_of( CSPBlockMod::eChgActive );
  if( not_dry_run( issueMod ) ) {
   c = 0;
-  for( Index k = rng.first ; k < rng.second ; ++k )
+  for( Index k = rng.first ; k < rng.second ; ++k ) {
    c |= set_active( k , active );
+   relax_abstract( k , issueAMod );
+   }
   if( ! c )
    return;  // nothing changes, avoid issuing the Modification
   }
@@ -2981,7 +3074,7 @@ void CSPBlock::chg_active( bool active , Range rng , ModParam issueMod )
 /*--------------------------------------------------------------------------*/
 
 void CSPBlock::chg_active( bool active , Subset && nms , bool ordered ,
-			   ModParam issueMod )
+			   ModParam issueMod , ModParam issueAMod )
 {
  check_no_structure( "CSPBlock::chg_active" );
  if( nms.empty() )  // nothing to change
@@ -2996,8 +3089,10 @@ void CSPBlock::chg_active( bool active , Subset && nms , bool ordered ,
  auto c = CSPBlockMod::changes_of( CSPBlockMod::eChgActive );
  if( not_dry_run( issueMod ) ) {
   c = 0;
-  for( auto k : nms )
+  for( auto k : nms ) {
    c |= set_active( k , active );
+   relax_abstract( k , issueAMod );
+   }
   if( ! c )
    return;  // nothing changes, avoid issuing the Modification
   }
@@ -3241,13 +3336,8 @@ void CSPBlockChange::serialize( netCDF::NcGroup & group ) const
 
 int CSPConstraint::compute( bool changedvars )
 {
- // the variables added after the ColVariable were built are in no scope
- // here, and are left at 0
- auto & var = f_csp->get_abstract_variables();
- CSPBlock::v_int a( f_csp->get_number_variables() , 0 );
- for( Block::Index i = 0 ; i < std::min( a.size() , var.size() ) ; ++i )
-  a[ i ] = int( std::lround( var[ i ].get_value() ) );
- f_feasible = f_csp->is_satisfied( f_k , a );
+ // the values of the scope only
+ f_feasible = f_csp->is_satisfied_abstract( f_k );
  return( kOK );
  }
 

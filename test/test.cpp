@@ -62,6 +62,7 @@ using v_int = CSPBlock::v_int;
 /// them from outside
 
 struct ViewCSPBlock : public CSPBlock {
+ using CSPBlock::v_alldiff;
  using CSPBlock::v_lin;
  };
 
@@ -1097,6 +1098,70 @@ static void test_domain_views( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// is_sol_feasible() reads the Solution and sees what the physical
+/// representation sees, and the abstract Constraint follow the activity and
+/// the weights of their constraints, both ways
+
+static void test_sol_feasible( void )
+{
+ const auto inf = Inf< double >();
+ const v_int u = { 1 , 2 , 3 };
+ ViewCSPBlock b;
+ b.load( { u , u } , { CSPBlock::kAllDifferent , CSPBlock::kLinear } ,
+	 { { 0 , 1 } , { 0 , 1 } } , { {} , { 1 , 1 , CSPBlock::kLE , 4 } } );
+ b.chg_active( false , Block::Subset{ 1 } );  // relaxed at the generation
+ SimpleConfiguration< int > ind( 1 );
+ b.generate_abstract_variables( & ind );
+ b.generate_abstract_constraints();
+ assert( b.is_sol_feasible_physical() );
+
+ b.set_abstract_solution( v_int{ 1 , 2 } );
+ std::unique_ptr< Solution > s12( b.get_Solution( nullptr , false ) );
+ b.set_abstract_solution( v_int{ 3 , 3 } );
+ std::unique_ptr< Solution > s33( b.get_Solution( nullptr , false ) );
+ assert( b.is_sol_feasible( s12.get() ) && ! b.is_sol_feasible( s33.get() ) );
+ // the values of the Variable are left alone
+ assert( b.var( 0 ).get_value() == 3 );
+ assert( ! b.is_feasible( true ) );
+
+ // a fixing that removes the value of the solution, and its undo
+ auto & y = b.get_indicators();
+ const AbstractPath p1( & y[ b.value_index( 0 , 1 ) ] , & b );
+ {
+  std::unique_ptr< Change > undo( AbstractChange( AbstractChange::eFixX ,
+   { 0 } , { p1 } ).apply( & b , true , eNoBlck , eModBlck ) );
+  assert( ! b.is_sol_feasible( s12.get() ) );
+  delete undo->apply( & b , false , eNoBlck , eModBlck );
+  assert( b.is_sol_feasible( s12.get() ) );
+  }
+
+ // the activity: the inactive alldifferent is relaxed, the activated
+ // linear constraint is enforced, though it was inactive at the generation
+ b.chg_active( false , Block::Subset{ 0 } );
+ assert( b.is_sol_feasible( s33.get() ) && b.is_feasible( true ) );
+ b.chg_active( true , Block::Range( 1 , 2 ) );
+ assert( ! b.is_sol_feasible( s33.get() ) && ! b.is_feasible( true ) );
+ b.chg_active( false , Block::Range( 1 , 2 ) );
+ b.chg_active( true , Block::Subset{ 0 } );
+ assert( ! b.is_feasible( true ) );
+
+ // the weights: a soft constraint is relaxed, a hard one enforced
+ std::vector< double > w = { 2 };
+ b.chg_weights( w , Block::Subset{ 0 } );
+ assert( b.is_sol_feasible( s33.get() ) && b.is_feasible( true ) );
+ w = { inf };
+ b.chg_weights( w , Block::Range( 0 , 1 ) );
+ assert( ! b.is_sol_feasible( s33.get() ) && ! b.is_feasible( true ) );
+
+ // the relaxation of the abstract Constraint made from outside is the
+ // activity of its constraint
+ b.v_alldiff[ 0 ].relax( true );
+ assert( ( ! b.is_active( 0 ) ) && b.is_feasible( true ) );
+ b.v_alldiff[ 0 ].relax( false );
+ assert( b.is_active( 0 ) && ! b.is_feasible( true ) );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the 4 queens in FlatZinc, as MiniZinc would flatten it [see battery.cpp]
 
 static std::string queens4( void )
@@ -1569,6 +1634,7 @@ int main( void )
  test_changes();
  test_abstract();
  test_domain_views();
+ test_sol_feasible();
  test_structure();
  test_soft_refusal();
  test_table_solver();
