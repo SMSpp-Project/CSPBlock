@@ -878,8 +878,14 @@ class CSPBlock : public Block
   *   value, to 1 assigns it, and the unfixing gives the domain back;
   *
   * - a change of the coefficients of the abstract Objective [see
-  *   generate_objective()], e.g., a Lagrangian term written there, which is
-  *   a change of the costs of the values, by chg_costs().
+  *   generate_objective()], e.g., a Lagrangian term written there, or of
+  *   its Variable, which is a change of the costs of the values, by
+  *   chg_costs(): with \f$a_s\f$ the coefficient of the indicator of the
+  *   slot s and \f$\kappa_v\f$ that of the ColVariable of its variable v,
+  *   which a branching or a dual may write there, the cost of the slot is
+  *   \f$c_s = a_s + \kappa_v d_s\f$, exact since
+  *   \f$x_v = \sum_{s \in v} d_s y_s\f$ and
+  *   \f$\sum_{s \in v} y_s = 1\f$.
   *
   * Any other change of an abstract Variable, Constraint or Objective of the
   * CSPBlock, e.g., of the side of a row, throws std::logic_error, since the
@@ -895,7 +901,9 @@ class CSPBlock : public Block
   * value_index()], the new ones being in \p NCost. The CSPBlockRngdMod
   * issued has type eChgCost and the Range of the slots. If the abstract
   * Objective is there [see generate_objective()], its coefficients follow,
-  * as \p issueAMod says; with a structure, the costs of the sub-Block
+  * as \p issueAMod says, the one of an indicator being the cost less the
+  * part of it that the ColVariable of its variable has [see
+  * add_Modification()]; with a structure, the costs of the sub-Block
   * follow as well. An exception is thrown if \p NCost is shorter than \p
   * rng or a cost is not finite. */
 
@@ -1118,6 +1126,18 @@ class CSPBlock : public Block
  /// false if \p mod is not one of it
 
  bool digest_cost_Modification( const sp_Mod & mod , ChnlName chnl );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the coefficient in the abstract Objective of the ColVariable of each
+ /// variable, 0 for one that is not in it
+
+ [[nodiscard]] v_dbl objective_kappa( void ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the position in the abstract Objective of the indicator of the s-th
+ /// slot, Inf< Index >() if it is not in it
+
+ [[nodiscard]] Index objective_position( Index s ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// throws exception, from \p method, if the CSPBlock has a structure

@@ -153,6 +153,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- a coefficient k of the ColVariable of a variable in the abstract
+  Objective, as a branching with `eMaster` or a dual writes it, is the cost
+  k d of each of its values d, which `CSPBlock::add_Modification()`
+  brings into the costs (it threw), and so is an add or a removal of a
+  Variable of the Objective; `chg_costs()` writes into the indicator the
+  cost less that part
+
 - `generate_abstract_constraints()` builds an abstract Constraint for every
   constraint, relaxed unless it is active and hard, and `chg_active()` and
   `chg_weights()` relax or enforce it, as their `issueAMod` says, while a

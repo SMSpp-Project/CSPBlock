@@ -2783,50 +2783,110 @@ bool CSPBlock::digest_domain_Modification( const sp_Mod & mod ,
 bool CSPBlock::digest_cost_Modification( const sp_Mod & mod , ChnlName chnl )
 {
  // a change of the coefficients of the Objective, e.g., a Lagrangian term
- // written there, is a change of the costs of the values, which the
- // physical representation follows
+ // written there, or of its Variable, is a change of the costs of the
+ // values, which the physical representation follows
  if( ( ! ( AR & HasObj ) ) || ( f_structure != kNoStructure ) ||
      v_y.empty() )
   return( false );
 
  auto lf = static_cast< LinearFunction * >( f_obj.get_function() );
- Subset idx;
+ std::vector< const Variable * > vars;
  if( auto rm =
      std::dynamic_pointer_cast< const C05FunctionModLinRngd >( mod ) ) {
   if( rm->function() != lf )
    return( false );
   for( auto k = rm->range().first ; k < rm->range().second ; ++k )
-   idx.push_back( k );
+   vars.push_back( lf->get_active_var( k ) );
   }
  else
   if( auto sm =
       std::dynamic_pointer_cast< const C05FunctionModLinSbst >( mod ) ) {
    if( sm->function() != lf )
     return( false );
-   idx.assign( sm->subset().begin() , sm->subset().end() );
+   for( auto k : sm->subset() )
+    vars.push_back( lf->get_active_var( k ) );
    }
   else
-   return( false );
+   if( auto vm = std::dynamic_pointer_cast< const FunctionModVars >( mod ) ) {
+    if( vm->function() != lf )
+     return( false );
+    vars.assign( vm->vars().begin() , vm->vars().end() );
+    }
+   else
+    return( false );
 
- if( idx.empty() )
-  return( true );
+ // the slots whose cost changes: that of an indicator, all those of the
+ // variable of a ColVariable
+ const auto & start = v_universe.starts();
  Subset slots;
+ for( auto v : vars ) {
+  const auto cv = static_cast< const ColVariable * >( v );
+  if( ( cv >= v_y.data() ) && ( cv < v_y.data() + v_y.size() ) )
+   slots.push_back( Index( cv - v_y.data() ) );
+  else
+   if( ( cv >= v_var.data() ) && ( cv < v_var.data() + v_var.size() ) ) {
+    const auto i = Index( cv - v_var.data() );
+    for( auto sl = start[ i ] ; sl < start[ i + 1 ] ; ++sl )
+     slots.push_back( sl );
+    }
+   else
+    throw( std::logic_error( "CSPBlock::add_Modification: a variable of "
+			     "the Objective is not of the CSPBlock" ) );
+  }
+ if( slots.empty() )
+  return( true );
+ std::sort( slots.begin() , slots.end() );
+ slots.erase( std::unique( slots.begin() , slots.end() ) , slots.end() );
+
+ // c_s = a_s + kappa_v d_s
+ const auto kappa = objective_kappa();
+ const auto & val = v_universe.values();
  v_dbl nc;
- slots.reserve( idx.size() );
- nc.reserve( idx.size() );
- for( auto k : idx ) {
-  const auto var = static_cast< const ColVariable * >(
-					    lf->get_active_var( k ) );
-  if( ( var < v_y.data() ) || ( var >= v_y.data() + v_y.size() ) )
-   throw( std::logic_error( "CSPBlock::add_Modification: a variable of "
-			    "the Objective is not an indicator" ) );
-  slots.push_back( Index( var - v_y.data() ) );
-  nc.push_back( lf->get_coefficient( k ) );
+ nc.reserve( slots.size() );
+ for( auto sl : slots ) {
+  const auto p = objective_position( sl );
+  const double a = p < lf->get_num_active_var() ? lf->get_coefficient( p )
+	                                        : 0;
+  nc.push_back( a + kappa[ slot_variable( sl ) ] * val[ sl ] );
   }
  // the physical representation only, the abstract one being changed
- chg_costs( nc , std::move( slots ) , false , make_par( eNoBlck , chnl ) ,
+ chg_costs( nc , std::move( slots ) , true , make_par( eNoBlck , chnl ) ,
 	    eDryRun );
  return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+CSPBlock::v_dbl CSPBlock::objective_kappa( void ) const
+{
+ v_dbl kappa( get_number_variables() , 0 );
+ const auto lf =
+  static_cast< const LinearFunction * >( f_obj.get_function() );
+ if( ! lf )
+  return( kappa );
+ for( Index p = 0 ; p < lf->get_num_active_var() ; ++p ) {
+  const auto cv =
+   static_cast< const ColVariable * >( lf->get_active_var( p ) );
+  if( ( cv >= v_var.data() ) && ( cv < v_var.data() + v_var.size() ) )
+   kappa[ cv - v_var.data() ] += lf->get_coefficient( p );
+  }
+ return( kappa );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+Block::Index CSPBlock::objective_position( Index s ) const
+{
+ const auto lf =
+  static_cast< const LinearFunction * >( f_obj.get_function() );
+ if( ! lf )
+  return( Inf< Index >() );
+ // the s-th term is the indicator of the s-th slot, unless some term has
+ // been removed in the meantime
+ if( ( s < lf->get_num_active_var() ) &&
+     ( lf->get_active_var( s ) == & v_y[ s ] ) )
+  return( s );
+ return( lf->is_active( & v_y[ s ] ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2916,10 +2976,27 @@ void CSPBlock::chg_costs( MF_dbl_sp NCost , Subset && nms , bool ordered ,
    }
   else
    if( ( AR & HasObj ) && not_dry_run( issueAMod ) ) {
-    // the s-th term of the Objective is the indicator of the s-th slot
+    // the coefficient of the indicator is the cost less what the
+    // ColVariable of its variable has of it [see add_Modification()]
     auto lf = static_cast< LinearFunction * >( f_obj.get_function() );
-    lf->modify_coefficients( LinearFunction::Vec_FunctionValue( nc ) ,
-			     Subset( nms ) , true , un_ModBlock( issueAMod ) );
+    const auto kappa = objective_kappa();
+    const auto & val = v_universe.values();
+    LinearFunction::Vec_FunctionValue ac;
+    Subset pos;
+    ac.reserve( nms.size() );
+    pos.reserve( nms.size() );
+    for( Index k = 0 ; k < nms.size() ; ++k ) {
+     const auto p = objective_position( nms[ k ] );
+     if( p == Inf< Index >() )
+      throw( std::logic_error( "CSPBlock::chg_costs: the indicator of slot "
+			       + std::to_string( nms[ k ] ) + " is not in "
+			       "the Objective" ) );
+     pos.push_back( p );
+     ac.push_back( nc[ k ] - kappa[ slot_variable( nms[ k ] ) ] *
+		   val[ nms[ k ] ] );
+     }
+    lf->modify_coefficients( std::move( ac ) , std::move( pos ) , false ,
+			     un_ModBlock( issueAMod ) );
     }
   }
 

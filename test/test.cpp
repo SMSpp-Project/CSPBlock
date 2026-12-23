@@ -1162,6 +1162,55 @@ static void test_sol_feasible( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a coefficient of the ColVariable of a variable in the Objective, as a
+/// branching on it or a dual writes it, is a cost of each of its values
+
+static void test_objective_x( void )
+{
+ const v_int let = { 1 , 2 , 3 };
+ CSPBlock u;
+ u.load( { { 1 , 2 } , let } , { CSPBlock::kExtension } , { { 0 , 1 } } ,
+	 { { 1 , 3 , 2 , 1 } } );
+ std::vector< double > c = { 2 , 7 };
+ u.chg_costs( c , Block::Range( 0 , 2 ) );
+ SimpleConfiguration< int > ind( 1 );
+ u.generate_abstract_variables( & ind );
+ u.generate_abstract_constraints();
+ u.generate_objective();
+ auto lf = static_cast< LinearFunction * >(
+	    static_cast< FRealObjective * >( u.get_objective() )->get_function() );
+ const auto & val = u.get_universes().values();
+ auto & y = u.get_indicators();
+
+ // the ColVariable comes in with no coefficient, as LagBFunction adds it,
+ // and its coefficient kappa then gives kappa d to each value
+ lf->add_variable( & u.var( 1 ) , 0 , eNoBlck );
+ const auto px = lf->is_active( & u.var( 1 ) );
+ lf->modify_coefficient( px , 2 );
+ for( Block::Index s = 2 ; s < 5 ; ++s )
+  assert( u.get_costs()[ s ] == 2 * val[ s ] );
+ assert( ( u.get_costs()[ 0 ] == 2 ) && ( u.get_costs()[ 1 ] == 7 ) );
+
+ // a change of an indicator keeps the part of the ColVariable
+ lf->modify_coefficient( lf->is_active( & y[ 2 ] ) , 5 );
+ assert( u.get_costs()[ 2 ] == 5 + 2 * val[ 2 ] );
+
+ // a cost written by the physical side leaves the part of the ColVariable
+ // where it is, the indicator getting the rest
+ c = { 10 };
+ u.chg_costs( c , Block::Subset{ 3 } );
+ assert( ( u.get_costs()[ 3 ] == 10 ) &&
+	 ( lf->get_coefficient( lf->is_active( & y[ 3 ] ) ) ==
+	   10 - 2 * val[ 3 ] ) );
+
+ // the ColVariable going away takes its part with it
+ lf->remove_variable( lf->is_active( & u.var( 1 ) ) );
+ assert( ( u.get_costs()[ 2 ] == 5 ) &&
+	 ( u.get_costs()[ 3 ] == 10 - 2 * val[ 3 ] ) &&
+	 ( u.get_costs()[ 4 ] == 0 ) );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the 4 queens in FlatZinc, as MiniZinc would flatten it [see battery.cpp]
 
 static std::string queens4( void )
@@ -1635,6 +1684,7 @@ int main( void )
  test_abstract();
  test_domain_views();
  test_sol_feasible();
+ test_objective_x();
  test_structure();
  test_soft_refusal();
  test_table_solver();
