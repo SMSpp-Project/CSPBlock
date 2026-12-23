@@ -122,16 +122,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `tools/install_flatzinc_backends.sh` and `.ps1` take the latest MiniZinc at
   run time, and the fallback of its record of `deps.tsv` of the umbrella when
-  the latest cannot be read, in place of the version written in them
+  the latest cannot be read, in place of the version 2.8.5 written in them,
+  with the files of a release named by the target from 2.10.1 on
 
 - the CP-SAT of OR-Tools is asked for as `cp-sat`, its name in the bundle
   of MiniZinc from 2.8.6 on, in `test/FlatZincCfg.txt`, the Doxygen and the
   installers, and `FlatZincCSPSolver` passes either `cp-sat` or
   `com.google.ortools.sat` to the driver as the name that the driver lists
-  with `--solvers`, so that a configuration works with every MiniZinc;
-  `tools/install_flatzinc_backends.sh` and `.ps1` pin MiniZinc 2.11.1, the
-  latest release, whose files are named by the target from 2.10.1 on, in
-  place of 2.8.5
+  with `--solvers`, so that a configuration works with every MiniZinc
 
 - the unit test and the battery fail, instead of leaving the backend out,
   when the driver of `FlatZincCSPSolver` is installed and the solver that
