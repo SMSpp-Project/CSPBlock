@@ -58,7 +58,7 @@ FlatZincCSPSolver  # 10th: the cutoff refuted
 10  # number of ComputeConfig in this BlockSolverConfig
 
 # now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
-*FlatZincCfg.txt +
+*../config/FlatZincCfg.txt +
 
 1  # f_diff == 1 ==> only the entries listed below are changed
 
@@ -95,7 +95,7 @@ strFlatZincSolver fzn-no-such-backend  # not installed anywhere
 # pointer to the "extra" Configuration
 *  # [none]
 
-*FlatZincCfg.txt +
+*../config/FlatZincCfg.txt +
 
 1  # f_diff == 1 ==> only the entries listed below are changed
 
@@ -132,7 +132,7 @@ strFlatZincSolver ./BSPar-process.txt  # not a program
 # pointer to the "extra" Configuration
 *  # [none]
 
-*FlatZincCfg.txt +
+*../config/FlatZincCfg.txt +
 
 1  # f_diff == 1 ==> only the entries listed below are changed
 
@@ -169,7 +169,7 @@ vstrFlatZincArgs 1 print
 # pointer to the "extra" Configuration
 *  # [none]
 
-*FlatZincCfg.txt +
+*../config/FlatZincCfg.txt +
 
 1  # f_diff == 1 ==> only the entries listed below are changed
 
@@ -206,7 +206,7 @@ vstrFlatZincArgs 1 exit127
 # pointer to the "extra" Configuration
 *  # [none]
 
-*FlatZincCfg.txt +
+*../config/FlatZincCfg.txt +
 
 1  # f_diff == 1 ==> only the entries listed below are changed
 
@@ -243,7 +243,7 @@ vstrFlatZincArgs 2 tree fake-backend-alive  # the marker
 # pointer to the "extra" Configuration
 *  # [none]
 
-*FlatZincCfg.txt +
+*../config/FlatZincCfg.txt +
 
 1  # f_diff == 1 ==> only the entries listed below are changed
 
@@ -280,7 +280,7 @@ vstrFlatZincArgs 1 unsat
 # pointer to the "extra" Configuration
 *  # [none]
 
-*FlatZincCfg.txt +
+*../config/FlatZincCfg.txt +
 
 1  # f_diff == 1 ==> only the entries listed below are changed
 
@@ -320,7 +320,7 @@ vstrFlatZincArgs 2 echo fake-backend-echo  # the file written
 # pointer to the "extra" Configuration
 *  # [none]
 
-*FlatZincCfg.txt +
+*../config/FlatZincCfg.txt +
 
 1  # f_diff == 1 ==> only the entries listed below are changed
 
@@ -357,7 +357,7 @@ vstrFlatZincArgs 1 stopped
 # pointer to the "extra" Configuration
 *  # [none]
 
-*FlatZincCfg.txt +
+*../config/FlatZincCfg.txt +
 
 1  # f_diff == 1 ==> only the entries listed below are changed
 
@@ -394,7 +394,7 @@ vstrFlatZincArgs 1 improve
 # pointer to the "extra" Configuration
 *  # [none]
 
-*FlatZincCfg.txt +
+*../config/FlatZincCfg.txt +
 
 1  # f_diff == 1 ==> only the entries listed below are changed
 

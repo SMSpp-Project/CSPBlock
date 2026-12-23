@@ -7,7 +7,8 @@
 # of the optimal value:
 #
 #   - FlatZincCSPSolver  the FlatZinc of the CSPBlock solved by CP-SAT
-#                        through MiniZinc (FlatZincCfg.txt)
+#                        through MiniZinc (FlatZincCfg.txt of
+#                        config/, within 60 seconds)
 #
 #   - FlatZincCSPSolver  the same, solved by Gecode
 #
@@ -32,9 +33,7 @@ FlatZincCSPSolver  # 3rd: Chuffed through MiniZinc
 3  # number of ComputeConfig in this BlockSolverConfig
 
 # now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
-*FlatZincCfg.txt
-
-*FlatZincCfg.txt +
+*../config/FlatZincCfg.txt +
 
 1  # f_diff == 1 ==> only the entries listed below are changed
 
@@ -43,10 +42,47 @@ FlatZincCSPSolver  # 3rd: Chuffed through MiniZinc
 # now all the integer parameters
 # [none]
 
-0  # number of double parameters
+1  # number of double parameters
 
 # now all the double parameters
+dblMaxTime 60  # seconds
+
+0  # number of string parameters
+
+# now all the string parameters
 # [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+*../config/FlatZincCfg.txt +
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+0  # number of integer parameters
+
+# now all the integer parameters
+# [none]
+
+1  # number of double parameters
+
+# now all the double parameters
+dblMaxTime 60  # seconds
 
 0  # number of string parameters
 
@@ -71,7 +107,7 @@ vstrFlatZincArgs 2 --solver org.gecode.gecode  # Gecode
 # pointer to the "extra" Configuration
 *  # [none]
 
-*FlatZincCfg.txt +
+*../config/FlatZincCfg.txt +
 
 1  # f_diff == 1 ==> only the entries listed below are changed
 
@@ -80,10 +116,10 @@ vstrFlatZincArgs 2 --solver org.gecode.gecode  # Gecode
 # now all the integer parameters
 # [none]
 
-0  # number of double parameters
+1  # number of double parameters
 
 # now all the double parameters
-# [none]
+dblMaxTime 60  # seconds
 
 0  # number of string parameters
 

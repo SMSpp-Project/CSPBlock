@@ -2,9 +2,12 @@
 # - - - - - - - - - - - - - -  FlatZincCfg.txt  - - - - - - - - - - - - - - -
 #
 # The ComputeConfig of a FlatZincCSPSolver that solves a CSPBlock with the
-# CP-SAT of OR-Tools through MiniZinc; vstrFlatZincArgs selects another
-# backend by its MiniZinc identifier (e.g., org.gecode.gecode for Gecode,
-# org.chuffed.chuffed for Chuffed).
+# CP-SAT of OR-Tools through MiniZinc, with no time limit; vstrFlatZincArgs
+# selects another backend by its MiniZinc identifier (e.g.,
+# org.gecode.gecode for Gecode, org.chuffed.chuffed for Chuffed). It is the
+# one ComputeConfig of the backend, installed with CSPBlock, which the unit
+# test, the suite tests/CSPBlock and the tool cspblock_solver read, each
+# setting its own time limit by an override.
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -18,10 +21,10 @@ ComputeConfig # exact type of the ComputeConfig object
 # now all the integer parameters
 # [none]
 
-1  # number of double parameters
+0  # number of double parameters
 
 # now all the double parameters
-dblMaxTime 60  # seconds
+# [none]
 
 1  # number of string parameters
 

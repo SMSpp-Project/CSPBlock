@@ -372,6 +372,11 @@ install(FILES
         ${CMAKE_CURRENT_LIST_DIR}/LICENSE
         DESTINATION ${CMAKE_INSTALL_DATADIR}/${modName})
 
+# Install the ComputeConfig of the backend of FlatZincCSPSolver, which the
+# tool cspblock_solver reads from there.
+install(FILES ${CMAKE_CURRENT_LIST_DIR}/config/FlatZincCfg.txt
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/${modName}/config)
+
 # ----- Add the build tree to RPATH------------------------------------------ #
 # Add the binary directory to RPATH, so executables that use
 # dynamic loading will look into it.

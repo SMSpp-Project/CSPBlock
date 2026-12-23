@@ -56,7 +56,9 @@ a MiniZinc model, runs the MiniZinc driver on it as a separate process with
 the backend chosen by its parameters (e.g., OR-Tools CP-SAT, Gecode or
 Chuffed) and reads the solution back; the costs of the values are the
 objective it minimizes, and its time limit, its threads and its cutoffs are
-the flags of the backend and a constraint of the model. A `CSPBlock` one of whose tables covers all its
+the flags of the backend and a constraint of the model. Its configuration
+is `config/FlatZincCfg.txt`, installed with the module, which every user
+reads and changes by an override (e.g., of the time limit). A `CSPBlock` one of whose tables covers all its
 variables, as the sub-`CSPBlock` of a slot of a crossword, is solved exactly
 also by `TableCSPSolver`, which goes through the tuples of that table and
 runs no process, so that a decomposition can call it at each iteration.

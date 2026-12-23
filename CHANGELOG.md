@@ -122,13 +122,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the ComputeConfig of the backend of `FlatZincCSPSolver` is one file,
+  `config/FlatZincCfg.txt`, with no time limit, installed in the data of
+  the module; the unit test reads it from there (in place of its copy
+  `test/FlatZincCfg.txt`), with its time limit as an override, and so do
+  the suite `tests/CSPBlock` and the tool `cspblock_solver` of the umbrella
+
 - `tools/install_flatzinc_backends.sh` and `.ps1` take the latest MiniZinc at
   run time, and the fallback of its record of `deps.tsv` of the umbrella when
   the latest cannot be read, in place of the version 2.8.5 written in them,
   with the files of a release named by the target from 2.10.1 on
 
 - the CP-SAT of OR-Tools is asked for as `cp-sat`, its name in the bundle
-  of MiniZinc from 2.8.6 on, in `test/FlatZincCfg.txt`, the Doxygen and the
+  of MiniZinc from 2.8.6 on, in `config/FlatZincCfg.txt`, the Doxygen and the
   installers, and `FlatZincCSPSolver` passes either `cp-sat` or
   `com.google.ortools.sat` to the driver as the name that the driver lists
   with `--solvers`, so that a configuration works with every MiniZinc

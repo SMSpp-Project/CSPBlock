@@ -73,8 +73,13 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS batch)
 # the tests write their netCDF files in the build directory, where the
 # BlockSolverConfig and the ComputeConfig they read are copied
 foreach (cfg BPar-D.txt BPar-I.txt BPar-U.txt BPar-W.txt BSPar.txt
-        BSPar-process.txt FlatZincCfg.txt)
+        BSPar-process.txt)
     configure_file(${cfg} ${CMAKE_CURRENT_BINARY_DIR}/${cfg} COPYONLY)
 endforeach ()
+
+# the ComputeConfig of the backend, which they read as ../config/, as in the
+# source tree
+configure_file(../config/FlatZincCfg.txt
+        ${CMAKE_CURRENT_BINARY_DIR}/../config/FlatZincCfg.txt COPYONLY)
 
 # --------------------------------------------------------------------------- #
