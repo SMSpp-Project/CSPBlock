@@ -30,6 +30,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -63,6 +64,7 @@ using v_int = CSPBlock::v_int;
 /// them from outside
 
 struct ViewCSPBlock : public CSPBlock {
+ using CSPBlock::abstract_domain;
  using CSPBlock::v_alldiff;
  using CSPBlock::v_lin;
  };
@@ -1224,8 +1226,9 @@ static void test_nested_undo( void )
    }
   else {
    // a value added by add_values() under a bound set before it is in the
-   // domain and the box, and the undo of the bound, which writes back the
-   // bound that was there before, applies it to the new value too
+   // domain and the box, the values that the bound hid being no longer
+   // beneath the view; the undo of the bound, which writes back the bound
+   // that was there before, applies it to the new value too
    std::unique_ptr< Change > ub( AC( AC::eChgUB , { 3 } , { px } ).apply(
 				   & b , true , eNoBlck , eModBlck ) );
    b.add_values( { 0 } , { { 5 } } );
@@ -1233,8 +1236,265 @@ static void test_nested_undo( void )
 	   ( box_of( x[ 0 ] )->get_rhs() == 5 ) );
    check_view( b );
    delete ub->apply( & b , false , eNoBlck , eModBlck );
-   assert( b.get_domain( 0 ) == u );
+   assert( b.get_domain( 0 ) == v_int( { 1 , 2 , 3 } ) );
    check_view( b );
+   }
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the invariant of the class: each current domain of \p b is what its view
+/// leaves of the domain beneath it, and, with \p view, what the view alone
+/// leaves [see check_view()], which an unfixing from outside of a fixing
+/// that the CSPBlock made does not keep
+
+static void invariant( ViewCSPBlock & b , bool view = true )
+{
+ const auto & st = b.get_universes().starts();
+ for( Block::Index i = 0 ; i < b.get_number_variables() ; ++i ) {
+  const auto f = b.abstract_domain( i );
+  assert( std::equal( f.begin() , f.end() ,
+		      b.get_domain_mask().begin() + st[ i ] ) );
+  }
+ if( view )
+  check_view( b );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the Changes \p chs applied to \p b one after the other, the domain of the
+/// first variable being \p d0[ k ] after the k-th one, and undone in the
+/// reverse order, each undo giving back the whole state of before the
+/// Change it undoes; the invariant is checked after each step
+
+static void sequence( ViewCSPBlock & b ,
+		      std::vector< std::unique_ptr< Change > > && chs ,
+		      const std::vector< v_int > & d0 )
+{
+ std::vector< std::vector< double > > st = { state( b ) };
+ std::vector< std::unique_ptr< Change > > und;
+ for( std::size_t k = 0 ; k < chs.size() ; ++k ) {
+  und.emplace_back( chs[ k ]->apply( & b , true , eNoBlck , eModBlck ) );
+  invariant( b );
+  assert( b.get_domain( 0 ) == d0[ k ] );
+  st.push_back( state( b ) );
+  }
+ for( std::size_t k = und.size() ; k-- > 0 ; ) {
+  delete und[ k ]->apply( & b , false , eNoBlck , eModBlck );
+  invariant( b );
+  assert( state( b ) == st[ k ] );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a CSPBlock of one variable over \p u whose domain is \p d, with the
+/// indicators if \p ind, its abstract representation generated
+
+static void one_variable( ViewCSPBlock & b , const v_int & u ,
+			  const v_int & d , bool ind )
+{
+ b.load( { u } , {} , {} , {} );
+ b.chg_domains( Block::Subset{ 0 } , { d } );
+ if( ind )
+  apply_config( b , "BPar-I.txt" );
+ b.generate_abstract_variables();
+ b.generate_abstract_constraints();
+ }
+
+/*--------------------------------------------------------------------------*/
+/// sequences of Changes of both kinds that once lost a value, a bound or a
+/// fixing, without and with the indicators, and a fixing made before the
+/// box is generated
+
+static void test_sequences( void )
+{
+ using AC = AbstractChange;
+ using CC = CSPBlockChange;
+ using v_ch = std::vector< std::unique_ptr< Change > >;
+ const auto ac = []( int t , double d , const AbstractPath & p ) {
+  return( std::unique_ptr< Change >( new AC( t , { d } , { p } ) ) );
+  };
+ const auto cc = []( int t , std::vector< int > v ,
+		     std::vector< unsigned int > sz = {} ) {
+  return( std::unique_ptr< Change >( new CC( t , { 0 } , std::move( v ) ,
+					     std::move( sz ) ) ) );
+  };
+ const v_int u4 = { 1 , 2 , 3 , 4 } , u5 = { 1 , 2 , 3 , 4 , 5 };
+ for( const bool ind : { false , true } ) {
+  {  // a bound, a domain with a value it hid, another bound
+   ViewCSPBlock b;
+   one_variable( b , u4 , u4 , ind );
+   const AbstractPath px( & b.var( 0 ) , & b );
+   v_ch chs;
+   chs.push_back( ac( AC::eChgUB , 2 , px ) );
+   chs.push_back( cc( CC::eSetDomain , { 1 , 2 , 4 } , { 3 } ) );
+   chs.push_back( ac( AC::eChgLB , 2 , px ) );
+   sequence( b , std::move( chs ) ,
+	     { { 1 , 2 } , { 1 , 2 , 4 } , { 2 , 4 } } );
+   }
+  {  // a fixing, a domain with more values, a bound
+   ViewCSPBlock b;
+   one_variable( b , u5 , u5 , ind );
+   const AbstractPath px( & b.var( 0 ) , & b );
+   v_ch chs;
+   chs.push_back( ac( AC::eFixX , 2 , px ) );
+   chs.push_back( cc( CC::eSetDomain , { 2 , 4 } , { 2 } ) );
+   chs.push_back( ac( AC::eChgUB , 4 , px ) );
+   sequence( b , std::move( chs ) , { { 2 } , { 2 , 4 } , { 2 , 4 } } );
+   }
+  {  // a fixing, a domain with more values, another fixing
+   ViewCSPBlock b;
+   one_variable( b , u4 , u4 , ind );
+   const AbstractPath px( & b.var( 0 ) , & b );
+   v_ch chs;
+   chs.push_back( ac( AC::eFixX , 1 , px ) );
+   chs.push_back( cc( CC::eSetDomain , { 1 , 3 } , { 2 } ) );
+   chs.push_back( ac( AC::eFixX , 3 , px ) );
+   sequence( b , std::move( chs ) , { { 1 } , { 1 , 3 } , { 3 } } );
+   }
+  {  // bounds and domains in turn, on a domain within its universe
+   ViewCSPBlock b;
+   one_variable( b , { 0 , 1 , 2 , 3 , 4 , 5 , 6 } , u5 , ind );
+   const AbstractPath px( & b.var( 0 ) , & b );
+   v_ch chs;
+   chs.push_back( ac( AC::eChgLB , 0 , px ) );
+   chs.push_back( cc( CC::eSetDomain , { 1 , 2 , 3 , 4 , 5 , 6 } , { 6 } ) );
+   chs.push_back( ac( AC::eChgLB , 3 , px ) );
+   chs.push_back( cc( CC::eSetDomain , { 3 , 4 } , { 2 } ) );
+   sequence( b , std::move( chs ) , { u5 , { 1 , 2 , 3 , 4 , 5 , 6 } ,
+				      { 3 , 4 , 5 , 6 } , { 3 , 4 } } );
+   }
+  {  // a fixing and a domain with more values, then a removal
+   ViewCSPBlock b;
+   one_variable( b , u4 , u4 , ind );
+   const AbstractPath px( & b.var( 0 ) , & b );
+   v_ch chs;
+   chs.push_back( ac( AC::eFixX , 2 , px ) );
+   chs.push_back( cc( CC::eSetDomain , { 2 , 3 } , { 2 } ) );
+   chs.push_back( cc( CC::eRemove , { 2 } ) );
+   sequence( b , std::move( chs ) , { { 2 } , { 2 , 3 } , { 3 } } );
+   }
+  {  // a bound, a removal, a split
+   ViewCSPBlock b;
+   one_variable( b , u4 , u4 , ind );
+   const AbstractPath px( & b.var( 0 ) , & b );
+   v_ch chs;
+   chs.push_back( ac( AC::eChgUB , 3 , px ) );
+   chs.push_back( cc( CC::eRemove , { 1 } ) );
+   chs.push_back( cc( CC::eSplitGT , { 2 } ) );
+   sequence( b , std::move( chs ) , { { 1 , 2 , 3 } , { 2 , 3 } , { 3 } } );
+   }
+  if( ind ) {  // an indicator to 1, a domain without its value, an unfixing
+   ViewCSPBlock b;
+   one_variable( b , u4 , u4 , ind );
+   const AbstractPath p2( & b.get_indicators()[ 1 ] , & b );
+   v_ch chs;
+   chs.push_back( ac( AC::eFixX , 1 , p2 ) );
+   chs.push_back( cc( CC::eSetDomain , { 1 , 3 } , { 2 } ) );
+   chs.push_back( cc( CC::eAssign , { 3 } ) );
+   sequence( b , std::move( chs ) , { { 2 } , { 1 , 3 } , { 3 } } );
+   }
+  }
+
+ // a fixing made before the box: the box is that of the domain beneath it,
+ // and the unfixing gives the whole domain back
+ ViewCSPBlock b;
+ b.load( { u4 } , {} , {} , {} );
+ b.generate_abstract_variables();
+ const AbstractPath px( & b.var( 0 ) , & b );
+ std::unique_ptr< Change > undo( AbstractChange( AbstractChange::eFixX ,
+  { 2 } , { px } ).apply( & b , true , eNoBlck , eModBlck ) );
+ assert( b.get_domain( 0 ) == v_int( { 2 } ) );
+ b.generate_abstract_constraints();
+ assert( ( box_of( b.var( 0 ) )->get_lhs() == 1 ) &&
+	 ( box_of( b.var( 0 ) )->get_rhs() == 4 ) );
+ invariant( b );
+ delete undo->apply( & b , false , eNoBlck , eModBlck );
+ assert( b.get_domain( 0 ) == u4 );
+ invariant( b );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// random sequences of up to 5 Changes of both kinds on two variables, with
+/// a fixed seed, without and with the indicators: the invariant holds after
+/// each step, and the undos in the reverse order give back each state
+
+static void test_random_sequences( void )
+{
+ using AC = AbstractChange;
+ using CC = CSPBlockChange;
+ std::mt19937 gen( 20261223 );
+ const auto pick = [ & ]( int lo , int hi ) {
+  return( std::uniform_int_distribution< int >( lo , hi )( gen ) );
+  };
+ const v_int u = { 1 , 2 , 3 , 4 };
+ for( int trial = 0 ; trial < 300 ; ++trial ) {
+  const bool ind = trial % 2;
+  ViewCSPBlock b;
+  b.load( { u , u } , {} , {} , {} );
+  if( ind )
+   apply_config( b , "BPar-I.txt" );
+  b.generate_abstract_variables();
+  b.generate_abstract_constraints();
+  std::vector< std::vector< double > > st = { state( b ) };
+  std::vector< std::unique_ptr< Change > > und;
+  const int len = pick( 1 , 5 );
+  for( int k = 0 ; k < len ; ++k ) {
+   const Block::Index i = pick( 0 , 1 );
+   auto & x = b.var( i );
+   std::unique_ptr< Change > ch;
+   switch( pick( 0 , ind ? 9 : 7 ) ) {
+    case( 0 ):
+     ch.reset( new AC( AC::eChgLB , { double( pick( 0 , 5 ) ) } ,
+		       { AbstractPath( & x , & b ) } ) );
+     break;
+    case( 1 ):
+     ch.reset( new AC( AC::eChgUB , { double( pick( 0 , 5 ) ) } ,
+		       { AbstractPath( & x , & b ) } ) );
+     break;
+    case( 2 ):
+     if( x.is_fixed() )
+      ch.reset( new AC( AC::eUnfixX , {} , { AbstractPath( & x , & b ) } ) );
+     else
+      ch.reset( new AC( AC::eFixX , { double( pick( 1 , 4 ) ) } ,
+			{ AbstractPath( & x , & b ) } ) );
+     break;
+    case( 3 ):
+     ch.reset( new CC( CC::eRemove , { i } , { pick( 1 , 4 ) } ) );
+     break;
+    case( 4 ):
+     ch.reset( new CC( CC::eAssign , { i } , { pick( 1 , 4 ) } ) );
+     break;
+    case( 5 ):
+     ch.reset( new CC( pick( 0 , 1 ) ? CC::eSplitLE : CC::eSplitGT , { i } ,
+		       { pick( 0 , 4 ) } ) );
+     break;
+    case( 6 ):
+    case( 7 ): {  // a domain, subset, superset or disjoint, at random
+     std::vector< int > d;
+     for( auto v : u )
+      if( pick( 0 , 1 ) )
+       d.push_back( v );
+     const auto sz = static_cast< unsigned int >( d.size() );
+     ch.reset( new CC( CC::eSetDomain , { i } , std::move( d ) , { sz } ) );
+     break;
+     }
+    default: {  // an indicator fixed, or unfixed if it is
+     auto & y = b.indicator( b.value_index( i , pick( 1 , 4 ) ) );
+     if( y.is_fixed() )
+      ch.reset( new AC( AC::eUnfixX , {} , { AbstractPath( & y , & b ) } ) );
+     else
+      ch.reset( new AC( AC::eFixX , { double( pick( 0 , 1 ) ) } ,
+			{ AbstractPath( & y , & b ) } ) );
+     }
+    }
+   und.emplace_back( ch->apply( & b , true , eNoBlck , eModBlck ) );
+   invariant( b , false );
+   st.push_back( state( b ) );
+   }
+  for( std::size_t k = und.size() ; k-- > 0 ; ) {
+   delete und[ k ]->apply( & b , false , eNoBlck , eModBlck );
+   invariant( b , false );
+   assert( state( b ) == st[ k ] );
    }
   }
  }
@@ -1935,6 +2195,8 @@ int main( void )
  test_abstract();
  test_domain_views();
  test_nested_undo();
+ test_sequences();
+ test_random_sequences();
  test_sol_feasible();
  test_objective_x();
  test_structure();

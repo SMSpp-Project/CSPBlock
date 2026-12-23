@@ -128,19 +128,40 @@ namespace SMSpp_di_unipi_it
  * The "abstract representation" [see generate_abstract_variables() and
  * generate_abstract_constraints()] is one integer ColVariable per variable,
  * a box OneVarConstraint per variable holding the min and the max of its
- * current domain, and one Constraint per active hard constraint: an
- * FRowConstraint for a linear one with the kLE or the kEQ operator, a
- * :CSPConstraint [see CSPGlobalConstraints.h] for the others. A soft
- * constraint and the holes of a current domain are not in it. The costs of
- * the values are in it only with the *indicators* [see
- * generate_abstract_variables()]: a binary ColVariable \f$y_s\f$ per slot
- * s, i.e., per value \f$d_s\f$ of the universe of a variable v, the rows
- * \f$\sum_{s \in v} y_s = 1\f$ and \f$x_v = \sum_{s \in v} d_s y_s\f$,
- * and the Objective \f$\min \sum_s c_s y_s\f$; otherwise the CSPBlock has
- * no abstract Objective. A change of the coefficients of the Objective, such
- * as a Lagrangian term written there, is a change of the costs of the
- * values, which the CSPBlock brings into its
- * physical representation [see add_Modification()].
+ * current domain, and one Constraint per constraint of the catalogue,
+ * relaxed unless the constraint is active and hard: an FRowConstraint for
+ * a linear one with the kLE or the kEQ operator, a :CSPConstraint [see
+ * CSPGlobalConstraints.h] for the others. The costs of the values are in
+ * it only with the *indicators* [see generate_abstract_variables()]: a
+ * binary ColVariable \f$y_s\f$ per slot s, i.e., per value \f$d_s\f$ of
+ * the universe of a variable v, the rows \f$\sum_{s \in v} y_s = 1\f$ and
+ * \f$x_v = \sum_{s \in v} d_s y_s\f$, and the Objective
+ * \f$\min \sum_s c_s y_s\f$; otherwise the CSPBlock has no abstract
+ * Objective.
+ *
+ * The current domains are the source of truth, and the box, the fixings of
+ * the ColVariable and of the indicators are their *view*, which hides
+ * values of a domain \f$B_v \supseteq D_v\f$ beneath it. The invariant,
+ * which every method keeps when it returns (and asserts in a debug build),
+ * is that \f$D_v\f$ is what the view leaves of \f$B_v\f$: with
+ * \f$l_v \leq x_v \leq u_v\f$ the box of v,
+ * \f[
+ *   D_v = \{\, d_s \in B_v : l_v \leq d_s \leq u_v ,\;
+ *           y_s \text{ not fixed to } 0 \,\} \;,
+ * \f]
+ * intersected with \f$\{ d \}\f$ if \f$x_v\f$ is fixed to d or the
+ * indicator of d is fixed to 1. A change of the view made by someone else,
+ * such as the AbstractChange of a branching, is brought into the domain
+ * from the state alone [see add_Modification()], so that its undo gives
+ * back the domain of before; a change of the domains makes the new domain
+ * \f$B_v\f$ and writes the view so as to let it through [see
+ * chg_domains()], and the undo of a CSPBlockChange writes back the whole
+ * state of before [see CSPBlockChange::apply()]. Hence changes of both
+ * kinds undone in the reverse order give back the domains, the boxes and
+ * the fixings of before. Without the indicators a hole of a domain has no
+ * view, the box covering it, and a soft constraint is never enforced in
+ * the abstract representation, its weight having no place in the
+ * Objective.
  *
  * The variables may be dealt out to groups [see set_variable_groups()],
  * which are what the structure of the CSPBlock is made of [see
@@ -824,30 +845,22 @@ class CSPBlock : public Block
   * type eChgDomain and the variables whose domains do change, and it says
   * that the feasible region shrinks if a value has been removed and that
   * it grows if one has been added. The abstract representation follows
-  * [see the class] by what has changed: the values removed (added) leave
-  * (join) the domain beneath the view, the indicator of a removed value is
-  * fixed to 0 and that of an added one unfixed (fixed to 1 again if it was
-  * when its value was removed), the box gets the min and the max of the new
-  * domain if it had those of the old one and is otherwise widened to the
-  * added values only, and a fixing of the ColVariable or of an indicator
-  * to 1 is undone only if another value is added. Hence a bound or a fixing
-  * set by someone else stays, and a change undone after the ones that came
-  * after it, abstract or physical, gives back the domains and their view of
-  * before, a branching only removing values and its undo only giving them
-  * back. A value added that the view hid is let in and stays beneath the
-  * view, and what hid it (a fixing of an indicator or of the ColVariable,
-  * which the addition releases, a box, which it widens) is recorded and set
-  * again when the domain is back within it, so that the undo gives it back
-  * as well. With an eDryRun \p
+  * [see the class]: the new domain is the domain beneath the view, the box
+  * gets its min and its max, the indicators of the values out of it are
+  * fixed to 0 and those of the values in it unfixed, and a fixing of the
+  * ColVariable or of an indicator to 1 stays only if the domain is within
+  * its value, so that the view lets through the new domain and nothing
+  * else. A restriction set by someone else, or a value it hid, is thus not
+  * kept: the undo of a CSPBlockChange gives them back by writing back the
+  * whole state of before [see CSPBlockChange::apply()]. With an eDryRun \p
   * issueAMod only the current domains change, the abstract representation
-  * having made the change itself. With
-  * a structure, the values that leave and join the domain of a variable go
-  * to the sub-Block of its group and to each copy of it, which change their
-  * own representations as above, a restriction of their own staying; the
-  * Solver of the father are thus told twice, by the CSPBlockMod of the
-  * father and by that of each sub-Block, which the Block passes up. A
-  * change made in a sub-Block does not come back to the father [see
-  * add_Modification()].
+  * having made the change itself. With a structure, the values that leave
+  * and join the domain of a variable go to the sub-Block of its group and
+  * to each copy of it, which change their own representations as above, a
+  * restriction of their own staying for the other values; the Solver of
+  * the father are thus told twice, by the CSPBlockMod of the father and by
+  * that of each sub-Block, which the Block passes up. A change made in a
+  * sub-Block does not come back to the father [see add_Modification()].
   * An exception is thrown, and nothing changes, if a variable is not there,
   * is repeated, or a value is not in its universe. */
 
@@ -874,10 +887,10 @@ class CSPBlock : public Block
   * before the eAddValues one refers to the slots as they were, and whoever
   * reads them takes the eAddValues one as making them stale. The
   * CSPBlockSbstMod issued has type eAddValues and the variables whose
-  * universes do grow, whose boxes take in the new values as with
-  * chg_domains(); since add_values() is not undone, a bound set before it
-  * by someone else, which its undo writes back as it was, applies then to
-  * the new values too. An exception is thrown, and nothing changes, if a
+  * universes do grow, whose views are written as by chg_domains(); since
+  * add_values() is not undone, a bound set before it by someone else,
+  * which its undo writes back as it was, applies then to the new values
+  * too. An exception is thrown, and nothing changes, if a
   * variable is not there or is repeated, or if \p values is shorter than
   * \p nms, and std::logic_error if there are indicators, which cannot
   * follow the change. */
@@ -913,7 +926,8 @@ class CSPBlock : public Block
   *
   * Any other change of an abstract Variable, Constraint or Objective of the
   * CSPBlock, e.g., of the side of a row, throws std::logic_error, since the
-  * physical representation would lose it. A Modification issued by the
+  * physical representation would lose it; the abstract change has been
+  * made by then, and stays. A Modification issued by the
   * CSPBlock itself, or by a sub-Block, which has digested it already, goes
   * on untouched. With a structure, a fixing of an indicator of a
   * sub-Block, which the sub-Block digests, stays in it: it changes neither
@@ -1135,11 +1149,39 @@ class CSPBlock : public Block
 		  double weight ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// brings the change of the current domain of the i-th variable, whose
- /// flags were \p old, into the domain beneath the view and into the
- /// abstract representation, as \p issueAMod says [see chg_domains()]
+ /// makes the current domain of the i-th variable the domain beneath the
+ /// view, and writes the view so as to let it through, as \p issueAMod
+ /// says [see chg_domains()]
 
- void sync_abstract( Index i , const v_flag & old , ModParam issueAMod );
+ void sync_abstract( Index i , ModParam issueAMod );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// asserts, in a debug build, that each current domain is what its view
+ /// leaves of the domain beneath it [see the class]
+
+ void check_invariant( void ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// appends to \p st the whole state of the i-th variable: its domain,
+ /// what is beneath its view, its box, the fixings of its ColVariable and
+ /// of its indicators, and those of its holders with a structure
+
+ void save_state( Index i , std::vector< double > & st ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// true if a state of the i-th variable starts at \p p and ends by \p
+ /// end, \p p moving past it
+
+ [[nodiscard]] bool state_fits( Index i , const double * & p ,
+				const double * end ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes back the state of the i-th variable at \p p [see save_state()],
+ /// \p p moving past it, issuing the CSPBlockMod as \p issueMod says and
+ /// changing the abstract representation as \p issueAMod says
+
+ void load_state( Index i , const double * & p , ModParam issueMod ,
+		  ModParam issueAMod );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// the current domain of the i-th variable that the abstract view gives
@@ -1212,30 +1254,6 @@ class CSPBlock : public Block
  /// 1 for each slot in the domain beneath the abstract view [see the
  /// class], empty until the abstract Variable are generated
  v_flag v_base;
-
- /// 1 for each slot removed from the domain while its indicator was fixed
- /// to 1, which it is again when the value comes back, and 2 for the other
- /// slots of its variable, whose indicators are held fixed to 0 until then
- /// [see chg_domains()]; 3 (4) for a value added while it was held (its
- /// indicator was fixed to 0 by someone else), which is hidden so again
- /// when it is removed; 5 for an indicator fixed to 1 that an added value
- /// has released, which is fixed again when its value is alone again, and
- /// 6 for the indicators held fixed to 0 meanwhile
- v_flag v_one;
-
- /// 1 for each slot added while it was beneath the view, hidden by an
- /// assignment, which the addition has released, or by the box, which it
- /// has widened: whatever hid it hides it again when it is removed
- v_flag v_lift;
-
- /// the box of each variable before an addition widened it beyond its
- /// bounds, NaN if none, set again when the domain is within it again
- v_dbl v_bxrel;
-
- /// the value at which an addition has released the fixing of the
- /// ColVariable of each variable, NaN if none, fixed again when its value
- /// is alone again in the domain
- v_dbl v_xrel;
 
  v_dbl v_costs;           ///< the cost of each slot
 
@@ -1314,6 +1332,8 @@ class CSPBlock : public Block
 /*---------------------------- PRIVATE METHODS -----------------------------*/
 
  SMSpp_insert_in_factory_h;  // insert CSPBlock in the Block factory
+
+ friend class CSPBlockChange;  // which saves and writes back the states
 
 /*--------------------------------------------------------------------------*/
 
@@ -1541,7 +1561,15 @@ class CSPBlockSbstMod : public CSPBlockMod
  * the values given for it, which is what the undo of the others is.
  *
  * With doUndo, apply() returns the CSPBlockChange of type eSetDomain that
- * brings the domains back. A variable cannot be repeated.
+ * brings the domains back, which carries the whole state of before of each
+ * variable: its domain, the domain beneath its view, its box, the fixings
+ * of its ColVariable and of its indicators, and with a structure those of
+ * the sub-Block holding it [see the class CSPBlock]. Applied, it writes
+ * that state back as it is, rather than deriving it from the domains, so
+ * that CSPBlockChange and AbstractChange applied in any order and undone
+ * in the reverse one give back exactly the state of before; an exception
+ * is thrown, and nothing changes, if the state does not match the
+ * CSPBlock. A variable cannot be repeated.
  *
  * In netCDF a CSPBlockChange is a group with, besides the "type" of every
  * Change, the attribute "CSPBlockChange_type", the uint variable "Index"
@@ -1549,7 +1577,8 @@ class CSPBlockSbstMod : public CSPBlockMod
  * along the dimension "NumValues", the values: one per variable, or for
  * eSetDomain the domains one after the other, with the uint variable
  * "ValueStart" along "NumVar" saying where each starts; "Value" is absent
- * if there are no values. */
+ * if there are no values. The state of an undo, if any, is the double
+ * variable "State" along the dimension "NumState". */
 
 class CSPBlockChange : public Change
 {
@@ -1654,6 +1683,10 @@ class CSPBlockChange : public Change
  std::vector< int > f_values;        ///< the values
 
  std::vector< unsigned int > f_sizes;  ///< the sizes of the domains
+
+ /// the states of the variables that an undo writes back, if any [see
+ /// apply()]
+ std::vector< double > f_state;
 
 /*------------------------ PRIVATE PART OF THE CLASS -----------------------*/
 

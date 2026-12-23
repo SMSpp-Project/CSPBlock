@@ -205,28 +205,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   abstract check no longer goes stale after a change of the activity or of
   the weights, nor misses a constraint that was inactive at the generation
 
-- the current domains of `CSPBlock` and their abstract view are one source
-  of truth in both directions: `add_Modification()` brings the fixing and
-  the unfixing of the ColVariable of a variable or of an indicator, and a
-  change of the bounds of a box, into the current domain by `chg_domains()`
-  with an eDryRun `issueAMod` (an indicator fixed to 0 removes its value, to
-  1 assigns it, and the unfixing gives back the domain beneath the view,
-  holes included), while `chg_domains()`, `add_values()` and
-  `CSPBlockChange::apply()` bring into the view what they change, the
-  values removed (added) leaving (joining) the domain beneath it, their
-  indicators fixed to 0 (unfixed), the box following the min and the max
-  of the domain where it had them and widened to the added values only
-  otherwise, so that a bound or a fixing set by someone else stays and
-  nested changes undone in the reverse order give back what was there;
-  `generate_abstract_variables()` fixes to 0 the indicators of the holes;
-  a fixing of the ColVariable or of an indicator to 1, or a widening of the
-  box, that an added value releases is recorded and set again when the
-  domain is back within it; with a structure, `chg_domains()` of the father
-  gives to the sub-Block of each variable and to its copies the values that
-  leave and join its domain, while a fixing in a sub-Block stays in it; any
-  other change of an abstract Variable, Constraint or
-  Objective of the `CSPBlock` made by someone else throws, where it was lost
-  in silence; `add_variables()` throws once the abstract Variable are
+- the current domains of `CSPBlock` and their abstract view (the box, the
+  fixings of the ColVariable and of the indicators) are one source of
+  truth, under the invariant that each domain is what the view leaves of
+  the domain beneath it, which every method keeps and asserts in a debug
+  build: `add_Modification()` brings a fixing, an unfixing or a bound of a
+  box made by someone else into the current domain from the state alone,
+  by `chg_domains()` with an eDryRun `issueAMod`; `chg_domains()` and
+  `add_values()` make the new domain the domain beneath the view and write
+  the view so as to let it through (the box its min..max, the indicators
+  out of it fixed to 0, a fixing kept only within its value);
+  `generate_abstract_variables()` fixes to 0 the indicators of the holes,
+  and `generate_abstract_constraints()` builds the box on the domain
+  beneath the view; the undo of a `CSPBlockChange` carries the whole state
+  of before of its variables, which it writes back as it is, so that
+  changes of both kinds undone in the reverse order give back the domains,
+  the boxes and the fixings of before; with a structure, `chg_domains()` of
+  the father gives to the sub-Block of each variable and to its copies the
+  values that leave and join its domain, while a fixing in a sub-Block
+  stays in it; any other change of an abstract Variable, Constraint or
+  Objective of the `CSPBlock` made by someone else throws, where it was
+  lost in silence; `add_variables()` throws once the abstract Variable are
   generated, where `var()` and `set_abstract_solution()` went past them
 
 - once the abstract Objective is generated, `CSPBlock::chg_active()`,
