@@ -1188,6 +1188,10 @@ static void test_nested_undo( void )
 	  CC( CC::eRemove , { 0 } , { 3 } ) );
   nested( b , CC( CC::eSplitGT , { 0 } , { 2 } ) ,
 	  AC( AC::eFixX , { 4 } , { px } ) );
+  // a value added while the ColVariable is fixed releases the fixing,
+  // which the undo gives back
+  nested( b , AC( AC::eFixX , { 2 } , { px } ) ,
+	  CC( CC::eSetDomain , { 0 } , { 2 , 3 } , { 2 } ) );
   if( ind ) {
    const AbstractPath p2( & b.get_indicators()[ b.value_index( 0 , 2 ) ] ,
 			  & b );
@@ -1200,6 +1204,9 @@ static void test_nested_undo( void )
    // reverse order, give back the fixing and then the whole domain
    nested( b , AC( AC::eFixX , { 1 } , { p2 } ) ,
 	   CC( CC::eSetDomain , { 0 } , { 1 , 3 } , { 2 } ) );
+   // the same for an indicator fixed to 1 whose value stays
+   nested( b , AC( AC::eFixX , { 1 } , { p2 } ) ,
+	   CC( CC::eSetDomain , { 0 } , { 2 , 3 } , { 2 } ) );
    {
     std::unique_ptr< Change > u1( AC( AC::eFixX , { 1 } , { p2 } ).apply(
 				    & b , true , eNoBlck , eModBlck ) );
@@ -1678,6 +1685,31 @@ static void test_structure( void )
   delete undo->apply( & s1 , false , eNoBlck , eModBlck );
   assert( s1.get_domain( 3 ) == let );
   check_view( s1 );
+  }
+ // a change of the father that reaches a sub-Block with a fixing of its
+ // own: the values that join the domain release it, and the undo of the
+ // change in the father gives it back
+ {
+  using CC = CSPBlockChange;
+  std::unique_ptr< Change > u0( CC( CC::eRemove , { 2 } , { 3 } ).apply(
+				  & b , true ) );
+  const AbstractPath px( & s0.get_abstract_variables()[ 1 ] , & s0 );
+  std::unique_ptr< Change > u1( AbstractChange( AbstractChange::eFixX ,
+   { 1 } , { px } ).apply( & s0 , true , eNoBlck , eModBlck ) );
+  assert( s0.get_domain( 1 ) == v_int( { 1 } ) );
+  const auto st1 = state( s0 );
+  std::unique_ptr< Change > u2( CC( CC::eSetDomain , { 2 } , { 1 , 2 , 3 } ,
+				    { 3 } ).apply( & b , true ) );
+  assert( ( s0.get_domain( 1 ) == v_int( { 1 , 3 } ) ) &&
+	  ( s1.get_domain( 3 ) == let ) );
+  check_view( s0 );
+  delete u2->apply( & b );
+  assert( state( s0 ) == st1 );
+  check_view( s0 );
+  delete u1->apply( & s0 , false , eNoBlck , eModBlck );
+  delete u0->apply( & b );
+  assert( ( s0.get_domain( 1 ) == let ) && ( s1.get_domain( 3 ) == let ) );
+  check_view( s0 );
   }
  b.unregister_Solver( & fb );
  assert( b.get_abstract_variables().empty() && b.get_indicators().empty() );

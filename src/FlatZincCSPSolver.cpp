@@ -989,23 +989,32 @@ int FlatZincCSPSolver::run_backend( const std::string & fzn , bool objective ,
  // the times of the first and of the last assignment, and the stop at the
  // first of value at most dblLwCutOff
  const auto n = f_csp->get_number_variables();
- std::size_t seen = 0;
+ std::size_t scanned = 0;  // what has been read of the output
+ std::size_t block = 0;    // where the assignment being printed starts
  const auto watch = [ & ]( const std::string & sofar , double el ) {
-  std::size_t count = 0;
-  for( auto p = sofar.find( "\n----------" ) ; p != std::string::npos ;
-       p = sofar.find( "\n----------" , p + 1 ) )
-   ++count;
-  if( sofar.rfind( "----------" , 0 ) == 0 )
-   ++count;
-  if( count == seen )
+  // the lines ending a solution in what has been added, read once each:
+  // only complete lines, the last one being read again when it grows
+  static const std::string sep = "----------";
+  bool any = false;
+  std::size_t last = 0 , from = scanned;
+  for( auto eol = sofar.find( '\n' , from ) ; eol != std::string::npos ;
+       eol = sofar.find( '\n' , from ) ) {
+   if( sofar.compare( from , sep.size() , sep ) == 0 ) {
+    any = true;
+    last = block;
+    block = eol + 1;
+    }
+   from = eol + 1;
+   }
+  scanned = from;
+  if( ! any )
    return( false );
-  seen = count;
   if( f_t_first == Inf< double >() )
    f_t_first = el;
   f_t_last = el;
   if( LwCutOff == - Inf< double >() )
    return( false );
-  const auto a = last_assignment( sofar , n );
+  const auto a = last_assignment( sofar.substr( last , block - last ) , n );
   if( a.empty() )
    return( false );
   try { return( f_csp->get_objective_value( a ) <= LwCutOff ); }

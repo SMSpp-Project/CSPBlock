@@ -834,15 +834,19 @@ class CSPBlock : public Block
   * set by someone else stays, and a change undone after the ones that came
   * after it, abstract or physical, gives back the domains and their view of
   * before, a branching only removing values and its undo only giving them
-  * back. A value added that the view hid is let in: if a fixing of an
-  * indicator hid it, it stays beneath the view and the undo hides it again
-  * with that fixing, while a bound or a fixing of the ColVariable that hid
-  * it is widened or undone for good. With an eDryRun \p
+  * back. A value added that the view hid is let in and stays beneath the
+  * view, and what hid it (a fixing of an indicator or of the ColVariable,
+  * which the addition releases, a box, which it widens) is recorded and set
+  * again when the domain is back within it, so that the undo gives it back
+  * as well. With an eDryRun \p
   * issueAMod only the current domains change, the abstract representation
   * having made the change itself. With
-  * a structure, the new domain of a variable goes to the sub-Block of its
-  * group and to each copy of it, which change their own representations;
-  * a change made in a sub-Block does not come back to the father [see
+  * a structure, the values that leave and join the domain of a variable go
+  * to the sub-Block of its group and to each copy of it, which change their
+  * own representations as above, a restriction of their own staying; the
+  * Solver of the father are thus told twice, by the CSPBlockMod of the
+  * father and by that of each sub-Block, which the Block passes up. A
+  * change made in a sub-Block does not come back to the father [see
   * add_Modification()].
   * An exception is thrown, and nothing changes, if a variable is not there,
   * is repeated, or a value is not in its universe. */
@@ -1212,8 +1216,26 @@ class CSPBlock : public Block
  /// 1 for each slot removed from the domain while its indicator was fixed
  /// to 1, which it is again when the value comes back, and 2 for the other
  /// slots of its variable, whose indicators are held fixed to 0 until then
- /// [see chg_domains()]
+ /// [see chg_domains()]; 3 (4) for a value added while it was held (its
+ /// indicator was fixed to 0 by someone else), which is hidden so again
+ /// when it is removed; 5 for an indicator fixed to 1 that an added value
+ /// has released, which is fixed again when its value is alone again, and
+ /// 6 for the indicators held fixed to 0 meanwhile
  v_flag v_one;
+
+ /// 1 for each slot added while it was beneath the view, hidden by an
+ /// assignment, which the addition has released, or by the box, which it
+ /// has widened: whatever hid it hides it again when it is removed
+ v_flag v_lift;
+
+ /// the box of each variable before an addition widened it beyond its
+ /// bounds, NaN if none, set again when the domain is within it again
+ v_dbl v_bxrel;
+
+ /// the value at which an addition has released the fixing of the
+ /// ColVariable of each variable, NaN if none, fixed again when its value
+ /// is alone again in the domain
+ v_dbl v_xrel;
 
  v_dbl v_costs;           ///< the cost of each slot
 

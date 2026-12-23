@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refutation or an empty `kStopTime` and, with the new `intFZWarmStart`,
   written as the `warm_start` of the solve item, and
   `get_first_solution_time()` and `get_last_solution_time()` give when the
-  backend printed its first and its last assignment
+  backend printed its first and its last assignment, read as the output
+  grows, each line once
 
 - the stand-in for the backend of the unit test prints unsatisfiability,
   writes the arguments and the model it is given, stops at its time limit
@@ -218,9 +219,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   otherwise, so that a bound or a fixing set by someone else stays and
   nested changes undone in the reverse order give back what was there;
   `generate_abstract_variables()` fixes to 0 the indicators of the holes;
-  with a structure, `chg_domains()` of the father goes to the sub-Block of
-  each variable and to its copies, while a fixing in a sub-Block stays in
-  it; any other change of an abstract Variable, Constraint or
+  a fixing of the ColVariable or of an indicator to 1, or a widening of the
+  box, that an added value releases is recorded and set again when the
+  domain is back within it; with a structure, `chg_domains()` of the father
+  gives to the sub-Block of each variable and to its copies the values that
+  leave and join its domain, while a fixing in a sub-Block stays in it; any
+  other change of an abstract Variable, Constraint or
   Objective of the `CSPBlock` made by someone else throws, where it was lost
   in silence; `add_variables()` throws once the abstract Variable are
   generated, where `var()` and `set_abstract_solution()` went past them

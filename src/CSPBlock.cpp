@@ -1233,6 +1233,9 @@ void CSPBlock::guts_of_destructor( void )
  v_flag().swap( v_domain );
  v_flag().swap( v_base );
  v_flag().swap( v_one );
+ v_flag().swap( v_lift );
+ v_dbl().swap( v_xrel );
+ v_dbl().swap( v_bxrel );
  v_dbl().swap( v_costs );
  v_int().swap( v_group );
  v_int().swap( v_kind );
@@ -1612,6 +1615,9 @@ void CSPBlock::generate_abstract_variables( Configuration * stvv )
 
  add_static_variable( v_var , "x" );
  v_base = v_domain;  // the abstract view starts with no restriction
+ v_lift.assign( v_domain.size() , 0 );
+ v_xrel.assign( n , std::numeric_limits< double >::quiet_NaN() );
+ v_bxrel.assign( 2 * n , std::numeric_limits< double >::quiet_NaN() );
 
  if( f_indicators ) {  // one binary per slot
   v_y.resize( get_number_values() );
@@ -2468,28 +2474,35 @@ void CSPBlock::chg_domains( Subset && nms , v_v_int && domains , bool ordered ,
  if( changed.empty() )
   return;  // nothing changes, avoid issuing the Modification
 
- // with a structure, each new domain goes to the sub-Block of the group of
- // its variable and to each one holding a copy of it, which change their
- // own representations; their universes are those of the father, so that
- // all is checked here, before anything changes
+ // with a structure, what changes goes to the sub-Block of the group of
+ // each variable and to each one holding a copy of it, as the values that
+ // leave and join their domains, so that a restriction of their own
+ // stays, and they change their own representations; their universes are
+ // those of the father, so that all is checked here, before anything
+ // changes
  std::map< Index , std::pair< Subset , v_v_int > > sd;
  if( ( ! dry ) && ( f_structure != kNoStructure ) )
   for( Index k = 0 ; k < changed.size() ; ++k ) {
    const auto i = changed[ k ];
    const auto u = get_universe( i );
-   v_int d;
-   for( Index j = 0 ; j < u.size() ; ++j )
-    if( nf[ k ][ j ] )
-     d.push_back( u[ j ] );
-   auto & [ loc , dom ] = sd[ v_group[ i ] ];
-   loc.push_back( v_local[ i ] );
-   dom.push_back( d );
-   for( const auto & [ g , v , l ] : v_copies )
-    if( v == i ) {
-     auto & [ cloc , cdom ] = sd[ g ];
-     cloc.push_back( l );
-     cdom.push_back( d );
+   const auto first = v_universe.starts()[ i ];
+   const auto to = [ & ]( Index g , Index l ) {
+    const auto & sub = group_Block( g );
+    const auto sf = sub.v_universe.starts()[ l ];
+    v_int d;
+    for( Index j = 0 ; j < u.size() ; ++j ) {
+     const bool o = v_domain[ first + j ] , n = nf[ k ][ j ];
+     if( o == n ? bool( sub.v_domain[ sf + j ] ) : n )
+      d.push_back( u[ j ] );
      }
+    auto & [ loc , dom ] = sd[ g ];
+    loc.push_back( l );
+    dom.push_back( std::move( d ) );
+    };
+   to( v_group[ i ] , v_local[ i ] );
+   for( const auto & [ g , v , l ] : v_copies )
+    if( v == i )
+     to( g , l );
    }
 
  if( dry )
@@ -2547,15 +2560,21 @@ void CSPBlock::sync_abstract( Index i , const v_flag & old ,
  const auto last = v_universe.starts()[ i + 1 ];
  const auto & val = v_universe.values();
  const auto par = un_ModBlock( issueAMod );
+ const bool ind = ! v_y.empty();
+ const auto in = [ & ]( Index s ) { return( bool( v_domain[ s ] ) ); };
+ const auto was = [ & ]( Index s ) { return( bool( old[ s - first ] ) ); };
 
  // what is beneath the view changes by what has changed, so that the values
- // that an abstract restriction hides stay beneath it
+ // that an abstract restriction hides stay beneath it, and so does one
+ // that was beneath it when it was added, which the restriction that hid it
+ // hides again when it is removed [see v_one and v_lift]
  bool removed = false , added = false;
- v_flag lifted( last - first , 0 );  // added while beneath the view
+ v_flag lifted( last - first , 0 );   // added while beneath the view
+ v_flag relifted( last - first , 0 ); // so, and now removed
  long amin = 0 , amax = 0 , omin = 0 , omax = 0 , nmin = 0 , nmax = 0;
  bool oany = false , nany = false;
  for( auto s = first ; s < last ; ++s ) {
-  const bool o = old[ s - first ] , n = v_domain[ s ];
+  const bool o = was( s ) , n = in( s );
   if( o ) {
    omin = oany ? std::min< long >( omin , val[ s ] ) : val[ s ];
    omax = oany ? std::max< long >( omax , val[ s ] ) : val[ s ];
@@ -2566,13 +2585,17 @@ void CSPBlock::sync_abstract( Index i , const v_flag & old ,
    nmax = nany ? std::max< long >( nmax , val[ s ] ) : val[ s ];
    nany = true;
    }
-  if( o && ! n ) {  // unless it was beneath when it was added [see below]
-   if( v_one.empty() || ( v_one[ s ] < 3 ) )
+  if( o && ! n ) {
+   relifted[ s - first ] = v_lift[ s ];
+   v_lift[ s ] = 0;
+   if( ! ( relifted[ s - first ] ||
+	   ( ind && ( ( v_one[ s ] == 3 ) || ( v_one[ s ] == 4 ) ) ) ) )
     v_base[ s ] = 0;
    removed = true;
    }
   if( n && ! o ) {
    lifted[ s - first ] = v_base[ s ];
+   v_lift[ s ] = v_base[ s ];
    v_base[ s ] = 1;
    amin = added ? std::min< long >( amin , val[ s ] ) : val[ s ];
    amax = added ? std::max< long >( amax , val[ s ] ) : val[ s ];
@@ -2582,106 +2605,203 @@ void CSPBlock::sync_abstract( Index i , const v_flag & old ,
 
  // the box follows the domain where it is its min..max (an empty box where
  // it is empty), and is otherwise widened to the values added only, so
- // that it is never brought within a bound set by someone else; then the
- // undo of a change gives back the box of before
+ // that it is never brought within a bound set by someone else, the box
+ // of before the widening being kept and set again when the domain is
+ // within it again; then the undo of a change gives back the box of before
  if( AR & HasCns ) {
   auto & bx = v_box[ i ];
   double lo = bx.get_lhs() , hi = bx.get_rhs();
   const bool tight = oany ? ( ( lo == omin ) && ( hi == omax ) ) : ( lo > hi );
-  if( tight ) {
-   lo = nany ? nmin : 1;
-   hi = nany ? nmax : 0;
+  const double rlo = v_bxrel[ 2 * i ] , rhi = v_bxrel[ 2 * i + 1 ];
+  if( removed && ( rlo == rlo ) &&
+      ( ( ! nany ) || ( ( rlo <= nmin ) && ( nmax <= rhi ) ) ) ) {
+   lo = rlo;
+   hi = rhi;
+   v_bxrel[ 2 * i ] = v_bxrel[ 2 * i + 1 ] =
+    std::numeric_limits< double >::quiet_NaN();
    }
   else
-   if( added ) {
-    lo = std::min( lo , double( amin ) );
-    hi = std::max( hi , double( amax ) );
+   if( tight ) {
+    lo = nany ? nmin : 1;
+    hi = nany ? nmax : 0;
     }
+   else
+    if( added && ( ( amin < lo ) || ( amax > hi ) ) ) {
+     if( rlo != rlo ) {
+      v_bxrel[ 2 * i ] = lo;
+      v_bxrel[ 2 * i + 1 ] = hi;
+      }
+     lo = std::min( lo , double( amin ) );
+     hi = std::max( hi , double( amax ) );
+     }
   if( bx.get_lhs() != lo )
    bx.set_lhs( lo , par );
   if( bx.get_rhs() != hi )
    bx.set_rhs( hi , par );
   }
 
- // a fixing of the ColVariable stays unless another value is added
- auto & x = v_var[ i ];
- if( added && x.is_fixed() ) {
-  const auto dx = std::lround( x.get_value() );
-  for( auto s = first ; s < last ; ++s )
-   if( v_domain[ s ] && ( ! old[ s - first ] ) && ( val[ s ] != dx ) ) {
-    x.is_fixed( false , par );
-    break;
-    }
-  }
-
- if( v_y.empty() || ! ( removed || added ) )
-  return;
- // the indicator of a removed value is fixed to 0, that of an added one is
- // unfixed, the removals first; if the removed one was fixed to 1 the
- // others, which that fixing hid, are held fixed to 0, and they are as
- // they were when it comes back [see v_one]. A value added that a fixing
- // of its indicator hid stays beneath the view, and it is hidden again
- // when it is removed, so that the undo gives the fixing back
  const auto fix0 = [ & ]( ColVariable & y ) {
   if( y.is_fixed() )
    y.is_fixed( false , par );
   y.set_value( 0 );
   y.is_fixed( true , par );
   };
+ // the indicators out of the domain and free are held fixed to 0 while an
+ // assignment is released, so that the view keeps to the domain
+ const auto hold = [ & ]( unsigned char mark ) {
+  if( ind )
+   for( auto t = first ; t < last ; ++t )
+    if( ( ! in( t ) ) && ( ! v_y[ t ].is_fixed() ) ) {
+     fix0( v_y[ t ] );
+     v_one[ t ] = mark;
+     }
+  };
+ const auto unhold = [ & ]( unsigned char mark ) {
+  if( ind )
+   for( auto t = first ; t < last ; ++t )
+    if( v_one[ t ] == mark ) {
+     v_y[ t ].is_fixed( false , par );
+     v_one[ t ] = 0;
+     }
+  };
+
+ // a fixing of the ColVariable is released if another value is added, the
+ // values added that it hid being marked, and it is fixed again when the
+ // domain is its value alone again
+ auto & x = v_var[ i ];
+ if( added && x.is_fixed() ) {
+  const auto dx = std::lround( x.get_value() );
+  bool other = false;
+  for( auto s = first ; s < last ; ++s )
+   if( in( s ) && ( ! was( s ) ) && ( val[ s ] != dx ) )
+    other = true;
+  if( other ) {
+   x.is_fixed( false , par );
+   v_xrel[ i ] = double( dx );
+   for( auto s = first ; s < last ; ++s )
+    if( in( s ) && ( ! was( s ) ) && lifted[ s - first ] )
+     v_lift[ s ] = 1;
+   hold( 6 );
+   }
+  }
+ else
+  if( removed && ( v_xrel[ i ] == v_xrel[ i ] ) && ( ! x.is_fixed() ) ) {
+   bool alone = true;
+   for( auto s = first ; s < last ; ++s )
+    if( in( s ) && ( val[ s ] != v_xrel[ i ] ) )
+     alone = false;
+   if( alone ) {
+    x.set_value( v_xrel[ i ] );
+    x.is_fixed( true , par );
+    v_xrel[ i ] = std::numeric_limits< double >::quiet_NaN();
+    unhold( 6 );
+    }
+   }
+
+ if( ( ! ind ) || ! ( removed || added ) )
+  return;
+
+ // the indicator of a removed value is fixed to 0, that of an added one is
+ // unfixed, the removals first; if the removed one was fixed to 1 the
+ // others, which that fixing hid, are held fixed to 0, and they are as
+ // they were when it comes back [see v_one]. A value added that a fixing
+ // of its indicator hid stays beneath the view, and it is hidden again
+ // when it is removed, so that the undo gives the fixing back; one that a
+ // released assignment hid is free again, the assignment hiding it
  for( auto s = first ; s < last ; ++s ) {
-  if( ! ( old[ s - first ] && ( ! v_domain[ s ] ) ) )
+  if( ! ( was( s ) && ( ! in( s ) ) ) )
    continue;
   auto & y = v_y[ s ];
+  if( ( v_one[ s ] == 3 ) || ( v_one[ s ] == 4 ) ) {  // held, or fixed to 0
+   fix0( y );
+   v_one[ s ] = v_one[ s ] == 3 ? 2 : 0;
+   continue;
+   }
+  if( relifted[ s - first ] ) {  // what hid it hides it again
+   bool released = v_xrel[ i ] == v_xrel[ i ];
+   for( auto t = first ; t < last ; ++t )
+    released = released || ( v_one[ t ] == 5 );
+   if( released ) {  // held while the assignment is released
+    fix0( y );
+    v_one[ s ] = 6;
+    }
+   else
+    if( y.is_fixed() )
+     y.is_fixed( false , par );
+   continue;
+   }
   const bool one = y.is_fixed() && ( y.get_value() > 0.5 );
   fix0( y );
-  if( v_one[ s ] >= 3 )  // lifted: held again, or fixed to 0 again
-   v_one[ s ] = v_one[ s ] == 3 ? 2 : 0;
-  else
-   if( one ) {
-    v_one[ s ] = 1;
-    for( auto t = first ; t < last ; ++t )
-     if( ( t != s ) && ( ! v_y[ t ].is_fixed() ) ) {
-      fix0( v_y[ t ] );
-      v_one[ t ] = 2;
-      }
+   if( one || ( v_one[ s ] == 5 ) ) {
+    if( v_one[ s ] == 5 )  // a released assignment, gone with its value
+     unhold( 6 );
+    v_one[ s ] = one ? 1 : 0;
+    if( one )
+     for( auto t = first ; t < last ; ++t )
+      if( ( t != s ) && ( ! v_y[ t ].is_fixed() ) ) {
+       fix0( v_y[ t ] );
+       v_one[ t ] = 2;
+       }
     }
   }
  for( auto s = first ; s < last ; ++s ) {
-  if( ! ( v_domain[ s ] && ( ! old[ s - first ] ) ) )
+  if( ! ( in( s ) && ( ! was( s ) ) ) )
    continue;
   auto & y = v_y[ s ];
   const bool zero = y.is_fixed() && ( y.get_value() < 0.5 );
   if( y.is_fixed() )
    y.is_fixed( false , par );
-  const auto was = v_one[ s ];
+  const auto w = v_one[ s ];
   v_one[ s ] = 0;
-  if( was == 1 ) {  // its fixing to 1 back, and the others released
+  if( w == 1 ) {  // its fixing to 1 back, and the others released
    y.set_value( 1 );
    y.is_fixed( true , par );
-   for( auto t = first ; t < last ; ++t )
-    if( v_one[ t ] == 2 ) {
-     v_y[ t ].is_fixed( false , par );
-     v_one[ t ] = 0;
-     }
+   unhold( 2 );
    }
   else
-   if( was == 2 )
+   if( w == 2 ) {  // the hiding is that of the held ones
     v_one[ s ] = 3;
+    v_lift[ s ] = 0;
+    }
    else
-    if( zero && lifted[ s - first ] )
+    if( ( w != 6 ) && zero && lifted[ s - first ] ) {
      v_one[ s ] = 4;
+     v_lift[ s ] = 0;
+     }
   }
- // one fixed to 1 is unfixed if another value is added
+
+ // one fixed to 1 is released if another value is added, as the
+ // ColVariable is, and fixed again when its value is alone again
  for( auto s = first ; s < last ; ++s ) {
   auto & y = v_y[ s ];
-  if( ( ! v_domain[ s ] ) || ( ! y.is_fixed() ) || ( y.get_value() < 0.5 ) )
+  if( ( ! in( s ) ) || ( ! y.is_fixed() ) || ( y.get_value() < 0.5 ) )
    continue;
   for( auto t = first ; t < last ; ++t )
-   if( ( t != s ) && v_domain[ t ] && ( ! old[ t - first ] ) ) {
+   if( ( t != s ) && in( t ) && ( ! was( t ) ) ) {
     y.is_fixed( false , par );
+    v_one[ s ] = 5;
+    for( auto r = first ; r < last ; ++r )
+     if( in( r ) && ( ! was( r ) ) && lifted[ r - first ] )
+      v_lift[ r ] = 1;
+    hold( 6 );
     break;
     }
   }
+ if( removed )
+  for( auto s = first ; s < last ; ++s ) {
+   if( ( v_one[ s ] != 5 ) || ( ! in( s ) ) )
+    continue;
+   bool alone = true;
+   for( auto t = first ; t < last ; ++t )
+    if( ( t != s ) && in( t ) )
+     alone = false;
+   if( alone ) {
+    v_y[ s ].set_value( 1 );
+    v_y[ s ].is_fixed( true , par );
+    v_one[ s ] = 0;
+    unhold( 6 );
+    }
+   }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2765,7 +2885,7 @@ void CSPBlock::add_values( Subset && nms , v_v_int && values ,
   // the universes merged, and the domains and the costs along with them
   v_int val;
   std::vector< std::size_t > start = { 0 };
-  v_flag dom , base , odom;
+  v_flag dom , base , odom , lift;
   v_dbl cost;
   const bool view = ! v_base.empty();
   const bool sync = view && not_dry_run( issueAMod );
@@ -2779,8 +2899,10 @@ void CSPBlock::add_values( Subset && nms , v_v_int && values ,
      val.push_back( u[ a ] );
      dom.push_back( v_domain[ first + a ] );
      odom.push_back( v_domain[ first + a ] );
-     if( view )
+     if( view ) {
       base.push_back( v_base[ first + a ] );
+      lift.push_back( v_lift[ first + a ] );
+      }
      cost.push_back( v_costs[ first + a ] );
      ++a;
      }
@@ -2788,8 +2910,10 @@ void CSPBlock::add_values( Subset && nms , v_v_int && values ,
      val.push_back( nv[ i ][ b++ ] );
      dom.push_back( 1 );
      odom.push_back( 0 );
-     if( view )
+     if( view ) {
       base.push_back( sync ? 0 : 1 );
+      lift.push_back( 0 );
+      }
      cost.push_back( 0 );
      }
    start.push_back( val.size() );
@@ -2797,6 +2921,7 @@ void CSPBlock::add_values( Subset && nms , v_v_int && values ,
   v_universe.assign( std::move( val ) , std::move( start ) );
   v_domain = std::move( dom );
   v_base = std::move( base );
+  v_lift = std::move( lift );
   v_costs = std::move( cost );
 
   // the box of each variable whose domain grows takes the new values in
@@ -2851,9 +2976,15 @@ bool CSPBlock::digest_domain_Modification( const sp_Mod & mod ,
     i = slot_variable( Index( v - v_y.data() ) );
    else
     return( false );
-  // only the fixing, the first bit of the state, has a physical view
+  // only the fixing, the first bit of the state, has a physical view; one
+  // made from outside replaces what was released by an addition
   if( ( vm->old_state() ^ vm->new_state() ) != 1 )
    return( false );
+  if( v == & v_var[ i ] )
+   v_xrel[ i ] = std::numeric_limits< double >::quiet_NaN();
+  else
+   if( v_one[ v - v_y.data() ] == 5 )
+    v_one[ v - v_y.data() ] = 0;
   }
  else
   if( const auto cm = dynamic_cast< const ConstraintMod * >( mod.get() ) ) {
