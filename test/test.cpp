@@ -65,6 +65,7 @@ using v_int = CSPBlock::v_int;
 
 struct ViewCSPBlock : public CSPBlock {
  using CSPBlock::abstract_domain;
+ using CSPBlock::v_base;
  using CSPBlock::v_alldiff;
  using CSPBlock::v_lin;
  };
@@ -1139,6 +1140,37 @@ static std::vector< double > state( CSPBlock & b )
  }
 
 /*--------------------------------------------------------------------------*/
+/// state(), and the domain beneath the view
+
+static std::vector< double > state_view( ViewCSPBlock & b )
+{
+ auto st = state( b );
+ st.insert( st.end() , b.v_base.begin() , b.v_base.end() );
+ return( st );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the Change \p ch written into netCDF and read back
+
+static std::unique_ptr< Change > round_trip( const Change & ch )
+{
+ const char * file = "CSPBlock_unit_test_state.nc4";
+ {
+  netCDF::NcFile f( file , netCDF::NcFile::replace );
+  auto g = f.addGroup( "Change" );
+  ch.serialize( g );
+  }
+ std::unique_ptr< Change > r;
+ {
+  netCDF::NcFile f( file , netCDF::NcFile::read );
+  r.reset( Change::new_Change( f.getGroup( "Change" ) ) );
+  }
+ std::remove( file );
+ assert( r );
+ return( r );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// two Changes, abstract or physical, applied to \p b one after the other
 /// and undone in the reverse order: each undo gives back the state of
 /// before the Change it undoes, the view being checked each time
@@ -1270,18 +1302,18 @@ static void sequence( ViewCSPBlock & b ,
 		      std::vector< std::unique_ptr< Change > > && chs ,
 		      const std::vector< v_int > & d0 )
 {
- std::vector< std::vector< double > > st = { state( b ) };
+ std::vector< std::vector< double > > st = { state_view( b ) };
  std::vector< std::unique_ptr< Change > > und;
  for( std::size_t k = 0 ; k < chs.size() ; ++k ) {
   und.emplace_back( chs[ k ]->apply( & b , true , eNoBlck , eModBlck ) );
   invariant( b );
   assert( b.get_domain( 0 ) == d0[ k ] );
-  st.push_back( state( b ) );
+  st.push_back( state_view( b ) );
   }
  for( std::size_t k = und.size() ; k-- > 0 ; ) {
   delete und[ k ]->apply( & b , false , eNoBlck , eModBlck );
   invariant( b );
-  assert( state( b ) == st[ k ] );
+  assert( state_view( b ) == st[ k ] );
   }
  }
 
@@ -1411,17 +1443,144 @@ static void test_sequences( void )
  delete undo->apply( & b , false , eNoBlck , eModBlck );
  assert( b.get_domain( 0 ) == u4 );
  invariant( b );
+
+ // a Change, the generation, its undo: the view that the state has not is
+ // written from the domain, with the Variable only and with the box too
+ for( const bool ind : { false , true } )
+  for( const bool cns : { false , true } ) {
+   ViewCSPBlock c;
+   c.load( { u4 } , {} , {} , {} );
+   std::unique_ptr< Change > un( CC( CC::eRemove , { 0 } , { 4 } ).apply(
+				   & c , true ) );
+   if( ind )
+    apply_config( c , "BPar-I.txt" );
+   c.generate_abstract_variables();
+   if( cns )
+    c.generate_abstract_constraints();
+   round_trip( *un )->apply( & c );
+   assert( c.get_domain( 0 ) == u4 );
+   if( cns )
+    invariant( c );
+   else {
+    const auto f = c.abstract_domain( 0 );
+    assert( std::all_of( f.begin() , f.end() , []( auto x ) {
+     return( x != 0 ); } ) );
+    }
+   }
+
+ // two indicators of a variable fixed to 1 leave nothing, and a state with
+ // fixings and a box goes through netCDF
+ {
+  ViewCSPBlock c;
+  one_variable( c , u4 , u4 , true );
+  auto & y = c.get_indicators();
+  const auto s0 = state_view( c );
+  std::unique_ptr< Change > f1( AC( AC::eFixX , { 1 } ,
+   { AbstractPath( & y[ 0 ] , & c ) } ).apply( & c , true , eNoBlck ,
+					      eModBlck ) );
+  std::unique_ptr< Change > f2( AC( AC::eFixX , { 1 } ,
+   { AbstractPath( & y[ 1 ] , & c ) } ).apply( & c , true , eNoBlck ,
+					      eModBlck ) );
+  assert( c.get_domain( 0 ).empty() );
+  invariant( c , false );
+  delete f2->apply( & c , false , eNoBlck , eModBlck );
+  const auto s1 = state_view( c );
+  std::unique_ptr< Change > un( CC( CC::eSetDomain , { 0 } , { 1 , 3 } ,
+				    { 2 } ).apply( & c , true , eNoBlck ,
+						   eModBlck ) );
+  invariant( c );
+  round_trip( *un )->apply( & c , false , eNoBlck , eModBlck );
+  assert( state_view( c ) == s1 );
+  delete f1->apply( & c , false , eNoBlck , eModBlck );
+  assert( state_view( c ) == s0 );
+  invariant( c );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a random Change of the i-th variable of \p b, whose ColVariable is \p x
+/// and whose indicators, if \p y, are those of \p b: a bound, a fixing or an
+/// unfixing of \p x or of an indicator, or a CSPBlockChange of \p c, i.e.,
+/// \p b or its father, on its variable \p ci; \p loose tells if it unfixes,
+/// or fixes to 1, an indicator fixed to 0, which may leave the view looser
+/// than the domain [see the class CSPBlock]
+
+static std::unique_ptr< Change > random_change( std::mt19937 & gen ,
+						CSPBlock & b , Block::Index i ,
+						bool y , Block::Index ci ,
+						bool & loose )
+{
+ using AC = AbstractChange;
+ using CC = CSPBlockChange;
+ const auto pick = [ & ]( int lo , int hi ) {
+  return( std::uniform_int_distribution< int >( lo , hi )( gen ) );
+  };
+ auto & x = b.get_abstract_variables()[ i ];
+ const auto u = b.get_universe( i );
+ loose = false;
+ switch( pick( 0 , y ? 9 : 7 ) ) {
+  case( 0 ):
+   return( std::make_unique< AC >( AC::eChgLB ,
+	    std::vector< double >{ double( pick( 0 , 5 ) ) } ,
+	    std::vector< AbstractPath >{ AbstractPath( & x , & b ) } ) );
+  case( 1 ):
+   return( std::make_unique< AC >( AC::eChgUB ,
+	    std::vector< double >{ double( pick( 0 , 5 ) ) } ,
+	    std::vector< AbstractPath >{ AbstractPath( & x , & b ) } ) );
+  case( 2 ):
+   if( x.is_fixed() )
+    return( std::make_unique< AC >( AC::eUnfixX , std::vector< double >{} ,
+	     std::vector< AbstractPath >{ AbstractPath( & x , & b ) } ) );
+   return( std::make_unique< AC >( AC::eFixX ,
+	    std::vector< double >{ double( pick( 1 , 4 ) ) } ,
+	    std::vector< AbstractPath >{ AbstractPath( & x , & b ) } ) );
+  case( 3 ):
+   return( std::make_unique< CC >( CC::eRemove , Block::Subset{ ci } ,
+				   std::vector< int >{ pick( 1 , 4 ) } ) );
+  case( 4 ):
+   return( std::make_unique< CC >( CC::eAssign , Block::Subset{ ci } ,
+				   std::vector< int >{ pick( 1 , 4 ) } ) );
+  case( 5 ):
+   return( std::make_unique< CC >( pick( 0 , 1 ) ? CC::eSplitLE
+					         : CC::eSplitGT ,
+				   Block::Subset{ ci } ,
+				   std::vector< int >{ pick( 0 , 4 ) } ) );
+  case( 6 ):
+  case( 7 ): {  // a domain, subset, superset or disjoint, at random
+   std::vector< int > d;
+   for( auto v : u )
+    if( pick( 0 , 1 ) )
+     d.push_back( v );
+   std::vector< unsigned int > sz = { unsigned( d.size() ) };
+   return( std::make_unique< CC >( CC::eSetDomain , Block::Subset{ ci } ,
+				   std::move( d ) , std::move( sz ) ) );
+   }
+  default: {  // an indicator fixed, or unfixed if it is
+   const auto s = b.get_universes().starts()[ i ] + pick( 0 , u.size() - 1 );
+   auto & yv = b.get_indicators()[ s ];
+   const bool zero = yv.is_fixed() && ( yv.get_value() < 0.5 );
+   if( yv.is_fixed() ) {
+    loose = zero;
+    return( std::make_unique< AC >( AC::eUnfixX , std::vector< double >{} ,
+	     std::vector< AbstractPath >{ AbstractPath( & yv , & b ) } ) );
+    }
+   const int v = pick( 0 , 1 );
+   return( std::make_unique< AC >( AC::eFixX ,
+	    std::vector< double >{ double( v ) } ,
+	    std::vector< AbstractPath >{ AbstractPath( & yv , & b ) } ) );
+   }
+  }
  }
 
 /*--------------------------------------------------------------------------*/
 /// random sequences of up to 5 Changes of both kinds on two variables, with
-/// a fixed seed, without and with the indicators: the invariant holds after
-/// each step, and the undos in the reverse order give back each state
+/// a fixed seed, without and with the indicators, and on a father with a
+/// structure: the invariant holds after each step (the view alone too,
+/// unless an indicator fixed to 0 has been unfixed from outside), and the
+/// undos in the reverse order give back each state
 
 static void test_random_sequences( void )
 {
- using AC = AbstractChange;
- using CC = CSPBlockChange;
  std::mt19937 gen( 20261223 );
  const auto pick = [ & ]( int lo , int hi ) {
   return( std::uniform_int_distribution< int >( lo , hi )( gen ) );
@@ -1435,66 +1594,82 @@ static void test_random_sequences( void )
    apply_config( b , "BPar-I.txt" );
   b.generate_abstract_variables();
   b.generate_abstract_constraints();
-  std::vector< std::vector< double > > st = { state( b ) };
+  std::vector< std::vector< double > > st = { state_view( b ) };
   std::vector< std::unique_ptr< Change > > und;
+  std::vector< bool > loose = { false };  // looser before the k-th undo
   const int len = pick( 1 , 5 );
   for( int k = 0 ; k < len ; ++k ) {
    const Block::Index i = pick( 0 , 1 );
-   auto & x = b.var( i );
-   std::unique_ptr< Change > ch;
-   switch( pick( 0 , ind ? 9 : 7 ) ) {
-    case( 0 ):
-     ch.reset( new AC( AC::eChgLB , { double( pick( 0 , 5 ) ) } ,
-		       { AbstractPath( & x , & b ) } ) );
-     break;
-    case( 1 ):
-     ch.reset( new AC( AC::eChgUB , { double( pick( 0 , 5 ) ) } ,
-		       { AbstractPath( & x , & b ) } ) );
-     break;
-    case( 2 ):
-     if( x.is_fixed() )
-      ch.reset( new AC( AC::eUnfixX , {} , { AbstractPath( & x , & b ) } ) );
-     else
-      ch.reset( new AC( AC::eFixX , { double( pick( 1 , 4 ) ) } ,
-			{ AbstractPath( & x , & b ) } ) );
-     break;
-    case( 3 ):
-     ch.reset( new CC( CC::eRemove , { i } , { pick( 1 , 4 ) } ) );
-     break;
-    case( 4 ):
-     ch.reset( new CC( CC::eAssign , { i } , { pick( 1 , 4 ) } ) );
-     break;
-    case( 5 ):
-     ch.reset( new CC( pick( 0 , 1 ) ? CC::eSplitLE : CC::eSplitGT , { i } ,
-		       { pick( 0 , 4 ) } ) );
-     break;
-    case( 6 ):
-    case( 7 ): {  // a domain, subset, superset or disjoint, at random
-     std::vector< int > d;
-     for( auto v : u )
-      if( pick( 0 , 1 ) )
-       d.push_back( v );
-     const auto sz = static_cast< unsigned int >( d.size() );
-     ch.reset( new CC( CC::eSetDomain , { i } , std::move( d ) , { sz } ) );
-     break;
-     }
-    default: {  // an indicator fixed, or unfixed if it is
-     auto & y = b.indicator( b.value_index( i , pick( 1 , 4 ) ) );
-     if( y.is_fixed() )
-      ch.reset( new AC( AC::eUnfixX , {} , { AbstractPath( & y , & b ) } ) );
-     else
-      ch.reset( new AC( AC::eFixX , { double( pick( 0 , 1 ) ) } ,
-			{ AbstractPath( & y , & b ) } ) );
-     }
-    }
+   bool l = false;
+   auto ch = random_change( gen , b , i , ind , i , l );
    und.emplace_back( ch->apply( & b , true , eNoBlck , eModBlck ) );
-   invariant( b , false );
-   st.push_back( state( b ) );
+   loose.push_back( loose.back() || l );
+   invariant( b , ! loose.back() );
+   st.push_back( state_view( b ) );
    }
   for( std::size_t k = und.size() ; k-- > 0 ; ) {
    delete und[ k ]->apply( & b , false , eNoBlck , eModBlck );
-   invariant( b , false );
-   assert( state( b ) == st[ k ] );
+   invariant( b , ! loose[ k ] );
+   assert( state_view( b ) == st[ k ] );
+   }
+  }
+
+ // a father whose two sub-Block share a variable: the CSPBlockChange go to
+ // the father, the AbstractChange to a sub-Block
+ for( int trial = 0 ; trial < 200 ; ++trial ) {
+  CSPBlock b;
+  b.load( { u , u , u } , { CSPBlock::kLinear , CSPBlock::kLinear } ,
+	  { { 0 , 1 } , { 1 , 2 } } ,
+	  { { 1 , 1 , CSPBlock::kLE , 8 } , { 1 , 1 , CSPBlock::kLE , 8 } } );
+  b.set_variable_groups( { 0 , 0 , 1 } );
+  apply_config( b , "BPar-D.txt" );
+  b.generate_abstract_variables();
+  b.generate_abstract_constraints();
+  auto & s0 = *static_cast< CSPBlock * >( b.get_nested_Block( 0 ) );
+  auto & s1 = *static_cast< CSPBlock * >( b.get_nested_Block( 1 ) );
+  assert( ( s0.get_number_variables() == 3 ) &&
+	  ( s1.get_number_variables() == 1 ) );
+  const auto whole = [ & ]( void ) {
+   auto st = state( s0 );
+   const auto st1 = state( s1 );
+   st.insert( st.end() , st1.begin() , st1.end() );
+   for( auto f : b.get_domain_mask() )
+    st.push_back( f );
+   return( st );
+   };
+  std::vector< std::vector< double > > st = { whole() };
+  std::vector< std::unique_ptr< Change > > und;
+  std::vector< bool > loose = { false };
+  std::vector< CSPBlock * > on;  // the Block of each Change
+  const int len = pick( 1 , 5 );
+  for( int k = 0 ; k < len ; ++k ) {
+   // a variable of the father, and where it is in a sub-Block holding it:
+   // the constraint on x1 and x2 goes to the group of x1, with a copy of x2
+   // as the third variable of s0
+   const Block::Index v = pick( 0 , 2 );
+   const bool copy = ( v == 2 ) && pick( 0 , 1 );
+   auto & sub = ( ( v == 2 ) && ! copy ) ? s1 : s0;
+   const Block::Index l = & sub == & s1 ? 0 : v;
+   bool lk = false;
+   auto ch = random_change( gen , sub , l , true , v , lk );
+   CSPBlock & target = dynamic_cast< CSPBlockChange * >( ch.get() ) ? b
+	                                                            : sub;
+   und.emplace_back( ch->apply( & target , true , eNoBlck , eModBlck ) );
+   on.push_back( & target );
+   loose.push_back( loose.back() || lk );
+   if( ! loose.back() ) {
+    check_view( s0 );
+    check_view( s1 );
+    }
+   st.push_back( whole() );
+   }
+  for( std::size_t k = und.size() ; k-- > 0 ; ) {
+   delete und[ k ]->apply( on[ k ] , false , eNoBlck , eModBlck );
+   if( ! loose[ k ] ) {
+    check_view( s0 );
+    check_view( s1 );
+    }
+   assert( whole() == st[ k ] );
    }
   }
  }
@@ -1963,7 +2138,7 @@ static void test_structure( void )
   assert( ( s0.get_domain( 1 ) == v_int( { 1 , 3 } ) ) &&
 	  ( s1.get_domain( 3 ) == let ) );
   check_view( s0 );
-  delete u2->apply( & b );
+  round_trip( *u2 )->apply( & b );  // the state through netCDF
   assert( state( s0 ) == st1 );
   check_view( s0 );
   delete u1->apply( & s0 , false , eNoBlck , eModBlck );

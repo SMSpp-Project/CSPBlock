@@ -2579,14 +2579,8 @@ void CSPBlock::sync_abstract( Index i , ModParam issueAMod )
   return( true );
   };
 
- if( AR & HasCns ) {
-  auto & bx = v_box[ i ];
-  const double l = any ? lo : 1 , u = any ? hi : 0;
-  if( bx.get_lhs() != l )
-   bx.set_lhs( l , par );
-  if( bx.get_rhs() != u )
-   bx.set_rhs( u , par );
-  }
+ if( AR & HasCns )
+  set_box( i , any ? lo : 1 , any ? hi : 0 , par );
 
  auto & x = v_var[ i ];
  if( x.is_fixed() && ( ! alone( std::lround( x.get_value() ) ) ) )
@@ -2611,6 +2605,27 @@ void CSPBlock::sync_abstract( Index i , ModParam issueAMod )
 
 /*--------------------------------------------------------------------------*/
 
+void CSPBlock::set_box( Index i , double lo , double hi , ModParam par )
+{
+ // the side that widens first, so that the box is never empty in between
+ // unless it is so at the end
+ auto & bx = v_box[ i ];
+ if( lo > bx.get_rhs() ) {
+  if( bx.get_rhs() != hi )
+   bx.set_rhs( hi , par );
+  if( bx.get_lhs() != lo )
+   bx.set_lhs( lo , par );
+  }
+ else {
+  if( bx.get_lhs() != lo )
+   bx.set_lhs( lo , par );
+  if( bx.get_rhs() != hi )
+   bx.set_rhs( hi , par );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 CSPBlock::v_flag CSPBlock::abstract_domain( Index i ) const
 {
  const auto first = v_universe.starts()[ i ];
@@ -2626,10 +2641,13 @@ CSPBlock::v_flag CSPBlock::abstract_domain( Index i ) const
  const bool fx = v_var[ i ].is_fixed();
  const long dx = fx ? std::lround( v_var[ i ].get_value() ) : 0;
  auto one = Inf< Index >();
+ bool ones = false;  // more than one fixed to 1: nothing is left
  if( ! v_y.empty() )
   for( auto s = first ; s < last ; ++s )
-   if( v_y[ s ].is_fixed() && ( v_y[ s ].get_value() > 0.5 ) )
+   if( v_y[ s ].is_fixed() && ( v_y[ s ].get_value() > 0.5 ) ) {
+    ones = ones || ( one != Inf< Index >() );
     one = s;
+    }
 
  v_flag f( last - first , 0 );
  for( auto s = first ; s < last ; ++s ) {
@@ -2641,7 +2659,7 @@ CSPBlock::v_flag CSPBlock::abstract_domain( Index i ) const
   if( ! v_y.empty() ) {
    if( v_y[ s ].is_fixed() && ( v_y[ s ].get_value() < 0.5 ) )
     keep = false;
-   if( ( one != Inf< Index >() ) && ( one != s ) )
+   if( ( ( one != Inf< Index >() ) && ( one != s ) ) || ones )
     keep = false;
    }
   f[ s - first ] = keep;
@@ -2773,31 +2791,35 @@ void CSPBlock::load_state( Index i , const double * & p , ModParam issueMod ,
    }
   };
  const bool view = own && ( AR & HasVar ) && not_dry_run( issueAMod );
- if( *( p++ ) != 0 ) {  // beneath the view
+ // a part of the view that the state has not, e.g., the box generated
+ // after it was saved, is written from the domain [see sync_abstract()]
+ bool whole = true;
+ const auto part = [ & ]( bool there , bool has ) {
+  whole = whole && ( there || ! has );
+  return( there );
+  };
+ if( part( *( p++ ) != 0 , true ) ) {  // beneath the view
   for( Index j = 0 ; j < n ; ++j , ++p )
    if( view )
     v_base[ first + j ] = ( *p != 0 );
   }
- if( *( p++ ) != 0 ) {  // the box
-  if( view && ( AR & HasCns ) ) {
-   auto & bx = v_box[ i ];
-   if( bx.get_lhs() != p[ 0 ] )
-    bx.set_lhs( p[ 0 ] , par );
-   if( bx.get_rhs() != p[ 1 ] )
-    bx.set_rhs( p[ 1 ] , par );
-   }
+ if( part( *( p++ ) != 0 , AR & HasCns ) ) {  // the box
+  if( view && ( AR & HasCns ) )
+   set_box( i , p[ 0 ] , p[ 1 ] , par );
   p += 2;
   }
- if( *( p++ ) != 0 ) {  // the fixing of the ColVariable
+ if( part( *( p++ ) != 0 , true ) ) {  // the fixing of the ColVariable
   if( view )
    fix( v_var[ i ] , p[ 0 ] , p[ 1 ] );
   p += 2;
   }
- if( *( p++ ) != 0 ) {  // those of the indicators
+ if( part( *( p++ ) != 0 , ! v_y.empty() ) ) {  // those of the indicators
   for( Index j = 0 ; j < n ; ++j , p += 2 )
    if( view && ( ! v_y.empty() ) )
     fix( v_y[ first + j ] , p[ 0 ] , p[ 1 ] );
   }
+ if( view && ( ! whole ) )
+  sync_abstract( i , issueAMod );
 
  if( c && issue_pmod( issueMod , c | Modification::eModPhys ) ) {
   auto mod = std::make_shared< CSPBlockSbstMod >( this ,

@@ -218,9 +218,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `generate_abstract_variables()` fixes to 0 the indicators of the holes,
   and `generate_abstract_constraints()` builds the box on the domain
   beneath the view; the undo of a `CSPBlockChange` carries the whole state
-  of before of its variables, which it writes back as it is, so that
-  changes of both kinds undone in the reverse order give back the domains,
-  the boxes and the fixings of before; with a structure, `chg_domains()` of
+  of before of its variables, which it writes back as it is (a part of the
+  view generated after it was saved being written from the domain), so
+  that changes of both kinds undone in the reverse order give back the
+  domains, the boxes and the fixings of before; with a structure, `chg_domains()` of
   the father gives to the sub-Block of each variable and to its copies the
   values that leave and join its domain, while a fixing in a sub-Block
   stays in it; any other change of an abstract Variable, Constraint or

@@ -158,7 +158,14 @@ namespace SMSpp_di_unipi_it
  * chg_domains()], and the undo of a CSPBlockChange writes back the whole
  * state of before [see CSPBlockChange::apply()]. Hence changes of both
  * kinds undone in the reverse order give back the domains, the boxes and
- * the fixings of before. Without the indicators a hole of a domain has no
+ * the fixings of before, while undos in another order give back a domain
+ * that is what the view leaves of the domain beneath it, though not in
+ * general that of before. The view lets through the domain and nothing
+ * else, with the indicators, as long as only the CSPBlock unfixes the
+ * indicators it has fixed to 0: an unfixing of one of them, or a fixing to
+ * 1, made by someone else (forward, not as the undo of a fixing of its
+ * own), or an undo out of order, can leave the view looser than the
+ * domain, which stays right. Without the indicators a hole of a domain has no
  * view, the box covering it, and a soft constraint is never enforced in
  * the abstract representation, its weight having no place in the
  * Objective.
@@ -830,10 +837,13 @@ class CSPBlock : public Block
  * Observer::make_par()], and, where it has a view of the change [see the
  * class], the abstract representation, if generated, as \p issueAMod says,
  * an eDryRun one meaning that it has been changed already [see
- * add_Modification()]. Nothing is ever removed, so that
- * the indices of the variables, of the slots and of the constraints never
- * change for those that are there, and a Modification can be read after
- * other ones have been issued.
+ * add_Modification()]: that is what the CSPBlock does when it brings an
+ * abstract change into the physical side, and the new domains must then be
+ * what the view leaves of the domains beneath it [see the class], which a
+ * debug build asserts; for any other change it breaks the invariant.
+ * Nothing is ever removed, so that the indices of the variables, of the
+ * slots and of the constraints never change for those that are there, and
+ * a Modification can be read after other ones have been issued.
  *  @{ */
 
  /// changes the current domains of the variables in the Subset
@@ -1154,6 +1164,12 @@ class CSPBlock : public Block
  /// says [see chg_domains()]
 
  void sync_abstract( Index i , ModParam issueAMod );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// gives the box of the i-th variable the bounds \p lo and \p hi, the
+ /// side that widens first, as \p par says
+
+ void set_box( Index i , double lo , double hi , ModParam par );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// asserts, in a debug build, that each current domain is what its view
@@ -1566,10 +1582,12 @@ class CSPBlockSbstMod : public CSPBlockMod
  * of its ColVariable and of its indicators, and with a structure those of
  * the sub-Block holding it [see the class CSPBlock]. Applied, it writes
  * that state back as it is, rather than deriving it from the domains, so
- * that CSPBlockChange and AbstractChange applied in any order and undone
- * in the reverse one give back exactly the state of before; an exception
- * is thrown, and nothing changes, if the state does not match the
- * CSPBlock. A variable cannot be repeated.
+ * that a sequence of CSPBlockChange and AbstractChange undone in the
+ * reverse order gives back exactly the state of before; a part of the view
+ * that the state has not, e.g., the box generated after it was saved, is
+ * written from the domain as chg_domains() does. An exception is thrown,
+ * and nothing changes, if the state does not match the CSPBlock. A
+ * variable cannot be repeated.
  *
  * In netCDF a CSPBlockChange is a group with, besides the "type" of every
  * Change, the attribute "CSPBlockChange_type", the uint variable "Index"
