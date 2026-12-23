@@ -761,10 +761,13 @@ class CSPBlock : public Block
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// returns true if the solution in the Solution is feasible
  /** Returns true if \p sol is a ColVariableSolution [see get_Solution()]
-  * whose values of the ColVariable of the variables, rounded to the nearest
-  * integers, are a feasible solution of the physical representation [see
-  * is_feasible( std::span )], which sees the holes of the current domains,
-  * the activity and the weights; with a structure the values are those of
+  * whose values of the ColVariable of the variables, each within a
+  * relative tolerance of an integer (a SimpleConfiguration< double > in \p
+  * fsbc or in the f_is_feasible_Configuration of the BlockConfig, otherwise
+  * DefaultFeasTol), are a feasible solution of the physical
+  * representation [see is_feasible( std::span )], which sees the holes of
+  * the current domains, the activity and the weights; a value farther from
+  * its integer is not feasible. With a structure the values are those of
   * the sub-Block, and a copy must have the value of its original. The
   * Variable of the CSPBlock are neither needed nor touched [see
   * Block::is_sol_feasible()]; a Solution that holds a direction, or no
@@ -821,19 +824,28 @@ class CSPBlock : public Block
   * type eChgDomain and the variables whose domains do change, and it says
   * that the feasible region shrinks if a value has been removed and that
   * it grows if one has been added. The abstract representation follows
-  * [see the class]: the box of each variable gets the min and the max of
-  * its new domain, the indicators of the values out of it are fixed to 0
-  * and those of the values in it unfixed, and its ColVariable is unfixed
-  * unless the new domain is its value alone. With an eDryRun \p issueAMod
-  * only the current domains change, and the domains beneath the abstract
-  * view stay, so that the undo of the abstract change gives them back. With
+  * [see the class] by what has changed: the values removed (added) leave
+  * (join) the domain beneath the view, the indicator of a removed value is
+  * fixed to 0 and that of an added one unfixed (fixed to 1 again if it was
+  * when its value was removed), the box gets the min and the max of the new
+  * domain if it had those of the old one and is otherwise widened to the
+  * added values only, and a fixing of the ColVariable or of an indicator
+  * to 1 is undone only if another value is added. Hence a bound or a fixing
+  * set by someone else stays, and a change undone after the ones that came
+  * after it, abstract or physical, gives back the domains and their view of
+  * before, a branching only removing values and its undo only giving them
+  * back; a value added that the view hid makes the view let it in, which
+  * the undo of the change does not give back. With an eDryRun \p
+  * issueAMod only the current domains change, the abstract representation
+  * having made the change itself. With
   * a structure, the new domain of a variable goes to the sub-Block of its
   * group and to each copy of it, which change their own representations.
   * An exception is thrown, and nothing changes, if a variable is not there,
   * is repeated, or a value is not in its universe. */
 
  void chg_domains( Subset && nms , v_v_int && domains , bool ordered = false ,
-		   ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+		   ModParam issueMod = eNoBlck ,
+		   ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// changes the current domains of the variables in the Range
@@ -841,7 +853,8 @@ class CSPBlock : public Block
   * the new domain of the variable i being \p domains[ i - rng.first ]. */
 
  void chg_domains( v_v_int && domains , Range rng = INFRange ,
-		   ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+		   ModParam issueMod = eNoBlck ,
+		   ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// adds values to the universes of the variables in the Subset
@@ -853,14 +866,17 @@ class CSPBlock : public Block
   * before the eAddValues one refers to the slots as they were, and whoever
   * reads them takes the eAddValues one as making them stale. The
   * CSPBlockSbstMod issued has type eAddValues and the variables whose
-  * universes do grow, and the box of each of them gets the min and the max
-  * of its new domain, as with chg_domains(). An exception is thrown, and
-  * nothing changes, if a variable is not there or is repeated, or if \p
-  * values is shorter than \p nms, and std::logic_error if there are
-  * indicators, which cannot follow the change. */
+  * universes do grow, whose boxes take in the new values as with
+  * chg_domains(); since add_values() is not undone, a bound set before it
+  * by someone else, which its undo writes back as it was, applies then to
+  * the new values too. An exception is thrown, and nothing changes, if a
+  * variable is not there or is repeated, or if \p values is shorter than
+  * \p nms, and std::logic_error if there are indicators, which cannot
+  * follow the change. */
 
  void add_values( Subset && nms , v_v_int && values ,
-		  ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+		  ModParam issueMod = eNoBlck ,
+		  ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// brings a change of the abstract representation into the physical one
@@ -891,7 +907,10 @@ class CSPBlock : public Block
   * CSPBlock, e.g., of the side of a row, throws std::logic_error, since the
   * physical representation would lose it. A Modification issued by the
   * CSPBlock itself, or by a sub-Block, which has digested it already, goes
-  * on untouched. */
+  * on untouched; with a structure, however, a change of the domains of a
+  * sub-Block not made by the father, e.g., by a fixing of one of its
+  * indicators, changes the domain of the variable of the father, and so of
+  * the other sub-Block holding it [see chg_domains()]. */
 
  void add_Modification( sp_Mod mod , ChnlName chnl = 0 ) override;
 
@@ -934,7 +953,8 @@ class CSPBlock : public Block
   * and is active, as \p issueAMod says. */
 
  void chg_weights( MF_dbl_sp NWeight , Range rng = INFRange ,
-		   ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+		   ModParam issueMod = eNoBlck ,
+		   ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// changes the weights of the constraints in the Subset
@@ -943,7 +963,8 @@ class CSPBlock : public Block
   * made to be otherwise, together with \p NWeight. */
 
  void chg_weights( MF_dbl_sp NWeight , Subset && nms , bool ordered = false ,
-		   ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+		   ModParam issueMod = eNoBlck ,
+		   ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// makes the constraints in the Range active or inactive
@@ -959,7 +980,8 @@ class CSPBlock : public Block
   * active and is hard, as \p issueAMod says. */
 
  void chg_active( bool active , Range rng = INFRange ,
-		  ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+		  ModParam issueMod = eNoBlck ,
+		  ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// makes the constraints in the Subset active or inactive
@@ -968,7 +990,8 @@ class CSPBlock : public Block
   * be otherwise. */
 
  void chg_active( bool active , Subset && nms , bool ordered = false ,
-		  ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+		  ModParam issueMod = eNoBlck ,
+		  ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// adds the given constraints after the existing ones
@@ -1104,10 +1127,11 @@ class CSPBlock : public Block
 		  double weight ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// writes the current domain of the i-th variable into the abstract
- /// representation, as \p issueAMod says, and makes it the domain beneath
+ /// brings the change of the current domain of the i-th variable, whose
+ /// flags were \p old, into the domain beneath the view and into the
+ /// abstract representation, as \p issueAMod says [see chg_domains()]
 
- void sync_abstract( Index i , ModParam issueAMod );
+ void sync_abstract( Index i , const v_flag & old , ModParam issueAMod );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// the current domain of the i-th variable that the abstract view gives
@@ -1120,6 +1144,12 @@ class CSPBlock : public Block
  /// current domains, returning false if \p mod is not one of them
 
  bool digest_domain_Modification( const sp_Mod & mod , ChnlName chnl );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// brings the change of the domains of a sub-Block of a structure into
+ /// the father and into the other sub-Block holding the same variables
+
+ void lift_domain_Modification( const sp_Mod & mod , ChnlName chnl );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// brings a change of the abstract Objective into the costs, returning
@@ -1181,6 +1211,12 @@ class CSPBlock : public Block
  /// class], empty until the abstract Variable are generated
  v_flag v_base;
 
+ /// 1 for each slot removed from the domain while its indicator was fixed
+ /// to 1, which it is again when the value comes back, and 2 for the other
+ /// slots of its variable, whose indicators are held fixed to 0 until then
+ /// [see chg_domains()]
+ v_flag v_one;
+
  v_dbl v_costs;           ///< the cost of each slot
 
  v_int v_group;           ///< the group of each variable, if any
@@ -1204,6 +1240,14 @@ class CSPBlock : public Block
 
  /// with a structure, the copies: group, original, index in the group
  std::vector< std::tuple< Index , Index , Index > > v_copies;
+
+ /// with a structure, the variable of the father of each variable of each
+ /// sub-Block, its own ones and its copies
+ std::vector< std::vector< Index > > v_orig;
+
+ /// true while the father of a structure gives a domain to its sub-Block,
+ /// which then need not give it back [see add_Modification()]
+ bool f_forwarding = false;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  // the abstract representation [see generate_abstract_variables() and

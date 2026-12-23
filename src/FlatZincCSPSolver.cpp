@@ -625,10 +625,8 @@ int FlatZincCSPSolver::compute( bool changedvars )
   }
 
  std::string out;
- const auto start = std::chrono::steady_clock::now();
- const int rc = run_backend( fzn.string() , f_form != 0 , out );
- const std::chrono::duration< double > el =
-  std::chrono::steady_clock::now() - start;
+ double el = 0;  // the time the backend ran
+ const int rc = run_backend( fzn.string() , f_form != 0 , out , el );
  std::filesystem::remove( fzn , ec );
 
  if( rc < 0 ) {  // the backend could not be run
@@ -665,7 +663,7 @@ int FlatZincCSPSolver::compute( bool changedvars )
  else
   // terminated at the time limit, or stopped by it, unproven
   if( ( rc == 1 ) ||
-      ( ( MaxTime < Inf< double >() ) && ( el.count() >= 0.95 * MaxTime ) &&
+      ( ( MaxTime < Inf< double >() ) && ( el >= 0.95 * MaxTime ) &&
 	( ! f_complete ) && ( f_status != kInfeasible ) &&
 	( ! f_refuted ) ) ) {
    f_complete = false;
@@ -757,7 +755,8 @@ std::string FlatZincCSPSolver::flatzinc( void ) const
 	"                             array[ int ] of int : t ) =\n"
 	" forall( r in 0..length( t ) div length( x ) - 1 )(\n"
 	"  exists( j in 1..length( x ) )(\n"
-	"   x[ min( index_set( x ) ) + j - 1 ] != t[ r * length( x ) + j ] ) );\n"
+	"   x[ min( index_set( x ) ) + j - 1 ] !=\n"
+	"   t[ r * length( x ) + j ] ) );\n"
 	"predicate csp_element_offset( var int : i , int : o ,\n"
 	"                              array[ int ] of var int : x ,\n"
 	"                              var int : z ) =\n"
@@ -923,7 +922,8 @@ std::vector< std::string > FlatZincCSPSolver::backend_flags( bool objective )
 
  // the MiniZinc driver passes a flag only to a solver that declares it, and
  // what they declare is read once per executable; a FlatZinc solver called
- // directly gets all of them
+ // directly, whose flags are not known, gets only those that a parameter
+ // asks for, none of them being one that every solver takes
  std::string declared;
  if( driver ) {
   const auto exe = resolve( FlatZincSolver );
@@ -942,7 +942,7 @@ std::vector< std::string > FlatZincCSPSolver::backend_flags( bool objective )
 	    std::string::npos ) );
   };
 
- if( has( "-p" ) ) {
+ if( has( "-p" ) && ( driver || ( MaxThread != 1 ) ) ) {
   int p = MaxThread;
   if( p <= 0 )  // as many as the cores
    p = int( std::max( 1u , std::thread::hardware_concurrency() ) );
@@ -952,9 +952,9 @@ std::vector< std::string > FlatZincCSPSolver::backend_flags( bool objective )
   flags.push_back( "-f" );
  if( ( ! objective ) && ( MaxSol > 1 ) && has( "-n" ) )
   flags.insert( flags.end() , { "-n" , std::to_string( MaxSol ) } );
- if( has( "-i" ) )
+ if( driver && has( "-i" ) )
   flags.push_back( "-i" );
- if( has( "-s" ) )
+ if( driver && has( "-s" ) )
   flags.push_back( "-s" );
  if( MaxTime < Inf< double >() ) {
   const auto ms = std::to_string( std::max( 1LL , std::llround( MaxTime *
@@ -971,7 +971,7 @@ std::vector< std::string > FlatZincCSPSolver::backend_flags( bool objective )
 /*--------------------------------------------------------------------------*/
 
 int FlatZincCSPSolver::run_backend( const std::string & fzn , bool objective ,
-				    std::string & out )
+				    std::string & out , double & elapsed )
 {
  if( FlatZincSolver.empty() )
   return( -1 );
@@ -1012,7 +1012,6 @@ int FlatZincCSPSolver::run_backend( const std::string & fzn , bool objective ,
   catch( ... ) { return( false ); }
   };
 
- double elapsed = 0;
  return( run( resolve( FlatZincSolver ) , args , limit , out , elapsed ,
 	      watch ) );
  }

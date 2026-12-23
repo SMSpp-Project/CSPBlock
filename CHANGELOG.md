@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the flags of FlatZinc: `intMaxThread` as `-p`, the new `intFZFreeSearch`
   as `-f`, `intMaxSol` as `-n` with no objective, and `-i` and `-s`, to the
   MiniZinc driver only those that its solver declares in the `stdFlags`
-  listed by `--solvers-json`; `dblUpCutOff` is the constraint
+  listed by `--solvers-json`, and to a FlatZinc solver called directly
+  only those that a parameter asks for; `dblUpCutOff` is the constraint
   `csp_obj <= ceil( s U + E ) - 1` of the model, whose refutation is
   `kCutOff` with `get_lb()` the cutoff, `dblLwCutOff` stops the backend at
   the first assignment within it, with `kCutOff`, the `objectiveBound` of
@@ -32,8 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the warm start are checked in CI with no MiniZinc
 
 - `CSPBlock::is_sol_feasible()`, which reads the `ColVariableSolution` and
-  checks its rounded values against the physical representation (holes,
-  activity and weights included) without touching the Variable, and
+  checks its values, each within a tolerance of an integer, against the
+  physical representation (holes, activity and weights included) without
+  touching the Variable, and
   `is_sol_feasible_physical()`, true, so that `LagBFunction::check_Solution()`
   no longer writes into the Variable; `CSPBlock::is_satisfied_abstract()`,
   the check of one constraint at the ColVariable of its scope, which
@@ -203,11 +205,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with an eDryRun `issueAMod` (an indicator fixed to 0 removes its value, to
   1 assigns it, and the unfixing gives back the domain beneath the view,
   holes included), while `chg_domains()`, `add_values()` and
-  `CSPBlockChange::apply()` write the min and the max of the new domain
-  into the box and fix to 0 the indicators of the values out of it, which
-  `generate_abstract_variables()` does for the holes too; with a structure,
-  `chg_domains()` of the father goes to the sub-Block of each variable and
-  to its copies; any other change of an abstract Variable, Constraint or
+  `CSPBlockChange::apply()` bring into the view what they change, the
+  values removed (added) leaving (joining) the domain beneath it, their
+  indicators fixed to 0 (unfixed), the box following the min and the max
+  of the domain where it had them and widened to the added values only
+  otherwise, so that a bound or a fixing set by someone else stays and
+  nested changes undone in the reverse order give back what was there;
+  `generate_abstract_variables()` fixes to 0 the indicators of the holes;
+  with a structure, `chg_domains()` of the father goes to the sub-Block of
+  each variable and to its copies, and a change of the domains of a
+  sub-Block made otherwise goes to the father and to the other sub-Block
+  holding the variable; any other change of an abstract Variable, Constraint or
   Objective of the `CSPBlock` made by someone else throws, where it was lost
   in silence; `add_variables()` throws once the abstract Variable are
   generated, where `var()` and `set_abstract_solution()` went past them

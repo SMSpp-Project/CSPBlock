@@ -110,6 +110,17 @@ static bool refuses( const std::function< void( void ) > & call )
  }
 
 /*--------------------------------------------------------------------------*/
+/// applies to \p b the BlockConfig of the file \p file [see BPar-I.txt]
+
+static void apply_config( Block & b , const char * file )
+{
+ std::unique_ptr< Configuration > c( Configuration::deserialize( file ) );
+ const auto bc = dynamic_cast< BlockConfig * >( c.get() );
+ assert( bc );
+ bc->apply( & b );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// true if the two CSPBlock have the same physical representation
 
 static bool same( const CSPBlock & a , const CSPBlock & b )
@@ -1030,8 +1041,9 @@ static void test_domain_views( void )
   b.chg_domains( Block::Subset{ 0 } , { { 1 , 3 , 4 } } );
   FakeSolver fs;
   b.register_Solver( & fs );
-  SimpleConfiguration< int > cind( ind ? 1 : 0 );
-  b.generate_abstract_variables( & cind );
+  if( ind )
+   apply_config( b , "BPar-I.txt" );
+  b.generate_abstract_variables();
   b.generate_abstract_constraints();
   check_view( b );
   auto & x = b.get_abstract_variables();
@@ -1099,6 +1111,109 @@ static void test_domain_views( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the state of the two representations of \p b: the domains, the bounds of
+/// the boxes, and the fixings and the values of the fixed ColVariable
+
+static std::vector< double > state( CSPBlock & b )
+{
+ std::vector< double > st;
+ for( Block::Index i = 0 ; i < b.get_number_variables() ; ++i ) {
+  const auto d = b.get_domain( i );
+  st.push_back( double( d.size() ) );
+  st.insert( st.end() , d.begin() , d.end() );
+  const auto bx = box_of( b.get_abstract_variables()[ i ] );
+  st.push_back( bx->get_lhs() );
+  st.push_back( bx->get_rhs() );
+  }
+ const auto fx = [ & ]( const ColVariable & v ) {
+  st.push_back( v.is_fixed() ? 1 : 0 );
+  st.push_back( v.is_fixed() ? v.get_value() : 0 );
+  };
+ for( const auto & x : b.get_abstract_variables() )
+  fx( x );
+ for( const auto & y : b.get_indicators() )
+  fx( y );
+ return( st );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// two Changes, abstract or physical, applied to \p b one after the other
+/// and undone in the reverse order: each undo gives back the state of
+/// before the Change it undoes, the view being checked each time
+
+static void nested( CSPBlock & b , Change && c1 , Change && c2 )
+{
+ const auto s0 = state( b );
+ std::unique_ptr< Change > u1( c1.apply( & b , true , eNoBlck , eModBlck ) );
+ check_view( b );
+ const auto s1 = state( b );
+ std::unique_ptr< Change > u2( c2.apply( & b , true , eNoBlck , eModBlck ) );
+ check_view( b );
+ delete u2->apply( & b , false , eNoBlck , eModBlck );
+ check_view( b );
+ assert( state( b ) == s1 );
+ delete u1->apply( & b , false , eNoBlck , eModBlck );
+ check_view( b );
+ assert( state( b ) == s0 );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// nested Changes of both kinds undone in the reverse order, without and
+/// with the indicators: a bound and a removal, a fixing and an emptying of
+/// its domain, an indicator fixed to 1 and the removal of its value; and
+/// the values that add_values() brings within a bound set before it
+
+static void test_nested_undo( void )
+{
+ const v_int u = { 1 , 2 , 3 , 4 };
+ for( const bool ind : { false , true } ) {
+  CSPBlock b;
+  b.load( { u , u } , {} , {} , {} );
+  if( ind )
+   apply_config( b , "BPar-I.txt" );
+  b.generate_abstract_variables();
+  b.generate_abstract_constraints();
+  auto & x = b.get_abstract_variables();
+  const AbstractPath px( & x[ 0 ] , & b );
+  using AC = AbstractChange;
+  using CC = CSPBlockChange;
+
+  nested( b , AC( AC::eChgUB , { 3 } , { px } ) ,
+	  CC( CC::eRemove , { 0 } , { 1 } ) );
+  nested( b , CC( CC::eRemove , { 0 } , { 1 } ) ,
+	  AC( AC::eChgUB , { 3 } , { px } ) );
+  nested( b , AC( AC::eFixX , { 2 } , { px } ) ,
+	  CC( CC::eSplitLE , { 0 } , { 1 } ) );
+  nested( b , AC( AC::eFixX , { 2 } , { px } ) ,
+	  CC( CC::eRemove , { 0 } , { 3 } ) );
+  nested( b , CC( CC::eSplitGT , { 0 } , { 2 } ) ,
+	  AC( AC::eFixX , { 4 } , { px } ) );
+  if( ind ) {
+   const AbstractPath p2( & b.get_indicators()[ b.value_index( 0 , 2 ) ] ,
+			  & b );
+   nested( b , AC( AC::eFixX , { 1 } , { p2 } ) ,
+	   CC( CC::eRemove , { 0 } , { 2 } ) );
+   nested( b , AC( AC::eFixX , { 0 } , { p2 } ) ,
+	   CC( CC::eRemove , { 0 } , { 1 } ) );
+   }
+  else {
+   // a value added by add_values() under a bound set before it is in the
+   // domain and the box, and the undo of the bound, which writes back the
+   // bound that was there before, applies it to the new value too
+   std::unique_ptr< Change > ub( AC( AC::eChgUB , { 3 } , { px } ).apply(
+				   & b , true , eNoBlck , eModBlck ) );
+   b.add_values( { 0 } , { { 5 } } );
+   assert( ( b.get_domain( 0 ) == v_int( { 1 , 2 , 3 , 5 } ) ) &&
+	   ( box_of( x[ 0 ] )->get_rhs() == 5 ) );
+   check_view( b );
+   delete ub->apply( & b , false , eNoBlck , eModBlck );
+   assert( b.get_domain( 0 ) == u );
+   check_view( b );
+   }
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /// is_sol_feasible() reads the Solution and sees what the physical
 /// representation sees, and the abstract Constraint follow the activity and
 /// the weights of their constraints, both ways
@@ -1111,8 +1226,8 @@ static void test_sol_feasible( void )
  b.load( { u , u } , { CSPBlock::kAllDifferent , CSPBlock::kLinear } ,
 	 { { 0 , 1 } , { 0 , 1 } } , { {} , { 1 , 1 , CSPBlock::kLE , 4 } } );
  b.chg_active( false , Block::Subset{ 1 } );  // relaxed at the generation
- SimpleConfiguration< int > ind( 1 );
- b.generate_abstract_variables( & ind );
+ apply_config( b , "BPar-I.txt" );
+ b.generate_abstract_variables();
  b.generate_abstract_constraints();
  assert( b.is_sol_feasible_physical() );
 
@@ -1123,6 +1238,11 @@ static void test_sol_feasible( void )
  assert( b.is_sol_feasible( s12.get() ) && ! b.is_sol_feasible( s33.get() ) );
  // the values of the Variable are left alone
  assert( b.var( 0 ).get_value() == 3 );
+ // a value away from an integer is not one
+ b.var( 0 ).set_value( 1.4 );
+ std::unique_ptr< Solution > s14( b.get_Solution( nullptr , false ) );
+ b.var( 0 ).set_value( 3 );
+ assert( ! b.is_sol_feasible( s14.get() ) );
  assert( ! b.is_feasible( true ) );
 
  // a fixing that removes the value of the solution, and its undo
@@ -1174,12 +1294,13 @@ static void test_objective_x( void )
 	 { { 1 , 3 , 2 , 1 } } );
  std::vector< double > c = { 2 , 7 };
  u.chg_costs( c , Block::Range( 0 , 2 ) );
- SimpleConfiguration< int > ind( 1 );
- u.generate_abstract_variables( & ind );
+ apply_config( u , "BPar-I.txt" );
+ u.generate_abstract_variables();
  u.generate_abstract_constraints();
  u.generate_objective();
  auto lf = static_cast< LinearFunction * >(
-	    static_cast< FRealObjective * >( u.get_objective() )->get_function() );
+	    static_cast< FRealObjective * >( u.get_objective() )
+	     ->get_function() );
  const auto & val = u.get_universes().values();
  auto & y = u.get_indicators();
 
@@ -1399,9 +1520,10 @@ static void test_backend_process( void )
    const auto has = [ & ]( const std::string & l ) {
     return( std::find( lines.begin() , lines.end() , l ) != lines.end() );
     };
+   // a FlatZinc solver called directly is passed only what is asked
    assert( after( "-p" , "4" ) && after( "-n" , "3" ) &&
-	   after( "-t" , "7000" ) && has( "-f" ) && has( "-i" ) &&
-	   has( "-s" ) && has( "constraint csp_obj <= -1;" ) );
+	   after( "-t" , "7000" ) && has( "-f" ) && ( ! has( "-i" ) ) &&
+	   ( ! has( "-s" ) ) && has( "constraint csp_obj <= -1;" ) );
    }
   std::filesystem::remove( echo );
 
@@ -1472,17 +1594,16 @@ static void test_structure( void )
  std::vector< double > c = { 0 , 5 , 0 , 4 };
  b.chg_costs( c , Block::Range( 0 , 4 ) );
 
- SimpleConfiguration< int > dec( CSPBlock::kDecomposition );
- SimpleConfiguration< int > unknown( 1 );
- SimpleConfiguration< double > wrong( 2 );
- assert( refuses( [ & ]() { b.set_structure( & dec ); } ) );  // no groups
+ // the structure of BPar-D.txt needs the groups
+ assert( refuses( [ & ]() { apply_config( b , "BPar-D.txt" ); } ) );
  b.set_variable_groups( { 0 , 1 , 0 , 0 , 1 } );
- assert( throws( [ & ]() { b.set_structure( & unknown ); } ) );
- assert( throws( [ & ]() { b.set_structure( & wrong ); } ) );
+ assert( throws( [ & ]() { apply_config( b , "BPar-U.txt" ); } ) );
+ assert( throws( [ & ]() { apply_config( b , "BPar-W.txt" ); } ) );
+ b.set_BlockConfig();
  b.set_structure();  // nobody is choosing: nothing happens
  assert( b.get_structure_type() == CSPBlock::kNoStructure );
 
- b.set_structure( & dec );
+ apply_config( b , "BPar-D.txt" );
  assert( b.get_nested_Blocks().size() == 2 );
  auto & s0 = *static_cast< CSPBlock * >( b.get_nested_Block( 0 ) );
  auto & s1 = *static_cast< CSPBlock * >( b.get_nested_Block( 1 ) );
@@ -1529,10 +1650,27 @@ static void test_structure( void )
   const AbstractPath py( & s1.get_indicators()[ 1 ] , & s1 );
   std::unique_ptr< Change > undo( AbstractChange( AbstractChange::eFixX ,
    { 0 } , { py } ).apply( & s1 , true , eNoBlck , eModBlck ) );
-  assert( s1.get_domain( 0 ) == v_int( { 1 } ) );
+  assert( ( s1.get_domain( 0 ) == v_int( { 1 } ) ) &&
+	  ( b.get_domain( 1 ) == v_int( { 1 } ) ) );
   check_view( s1 );
   delete undo->apply( & s1 , false , eNoBlck , eModBlck );
-  assert( s1.get_domain( 0 ) == v_int( { 1 , 2 } ) );
+  assert( ( s1.get_domain( 0 ) == v_int( { 1 , 2 } ) ) &&
+	  ( b.get_domain( 1 ) == v_int( { 1 , 2 } ) ) );
+  }
+ // one of the copy of a variable goes to the father, and to the sub-Block
+ // of its original
+ {
+  const auto sl = s1.value_index( 3 , 3 );
+  const AbstractPath py( & s1.get_indicators()[ sl ] , & s1 );
+  std::unique_ptr< Change > undo( AbstractChange( AbstractChange::eFixX ,
+   { 0 } , { py } ).apply( & s1 , true , eNoBlck , eModBlck ) );
+  assert( ( s1.get_domain( 3 ) == v_int( { 1 , 2 } ) ) &&
+	  ( b.get_domain( 2 ) == v_int( { 1 , 2 } ) ) &&
+	  ( s0.get_domain( 1 ) == v_int( { 1 , 2 } ) ) );
+  check_view( s0 );
+  delete undo->apply( & s1 , false , eNoBlck , eModBlck );
+  assert( ( s1.get_domain( 3 ) == let ) && ( b.get_domain( 2 ) == let ) &&
+	  ( s0.get_domain( 1 ) == let ) );
   }
  b.unregister_Solver( & fb );
  assert( b.get_abstract_variables().empty() && b.get_indicators().empty() );
@@ -1541,7 +1679,7 @@ static void test_structure( void )
  assert( b.get_linking_constraints().size() == 3 + 3 );
  assert( & b.var( 4 ) == & s1.get_abstract_variables()[ 1 ] );
  assert( & b.indicator( 3 ) == & s1.get_indicators()[ 1 ] );
- assert( refuses( [ & ]() { b.set_structure( & dec ); } ) );
+ assert( refuses( [ & ]() { apply_config( b , "BPar-D.txt" ); } ) );
 
  // the two fills satisfy everything, a word not matching its cells does not
  for( const v_int & a : { v_int{ 1 , 2 , 1 , 2 , 3 } ,
@@ -1591,8 +1729,8 @@ static void test_structure( void )
 	 { { 1 , 3 , 2 , 1 } } );
  c = { 2 , 7 };
  u.chg_costs( c , Block::Range( 0 , 2 ) );
- SimpleConfiguration< int > ind( 1 );
- u.generate_abstract_variables( & ind );
+ apply_config( u , "BPar-I.txt" );
+ u.generate_abstract_variables();
  u.generate_abstract_constraints();
  u.generate_objective();
  assert( u.get_indicators().size() == 2 + 3 );
@@ -1612,7 +1750,8 @@ static void test_structure( void )
  CSPBlock w;
  w.load( { let , let } , { CSPBlock::kLinear } , { { 0 , 1 } } ,
 	 { { 1 , -1 , CSPBlock::kNE , 0 } } , { 2 } );
- w.generate_abstract_variables( & ind );
+ apply_config( w , "BPar-I.txt" );
+ w.generate_abstract_variables();
  assert( refuses( [ & ]() { w.generate_objective(); } ) );
  }
 
@@ -1630,8 +1769,8 @@ static void test_soft_refusal( void )
 	 { { 1 , -1 , CSPBlock::kNE , 0 } , { 1 , 1 , CSPBlock::kLE , 5 } } ,
 	 { 2 , inf } );
  b.chg_active( false , Block::Subset{ 0 } );
- SimpleConfiguration< int > ind( 1 );
- b.generate_abstract_variables( & ind );
+ apply_config( b , "BPar-I.txt" );
+ b.generate_abstract_variables();
  b.generate_abstract_constraints();
 
  // before the Objective, each of them goes through, and is undone
@@ -1756,6 +1895,7 @@ int main( void )
  test_changes();
  test_abstract();
  test_domain_views();
+ test_nested_undo();
  test_sol_feasible();
  test_objective_x();
  test_structure();

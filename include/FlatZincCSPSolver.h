@@ -81,14 +81,17 @@ namespace SMSpp_di_unipi_it
  * The parameters of Solver are passed to the backend by the flags of
  * FlatZinc: intMaxThread as -p (0 being the number of the cores),
  * intFZFreeSearch as -f, intMaxSol as -n for a problem with no objective,
- * and -i and -s always, so that every improving assignment and the
- * statistics are printed. When the executable is the MiniZinc driver,
+ * and -i and -s, so that every improving assignment and the statistics
+ * are printed. When the executable is the MiniZinc driver,
  * i.e., when vstrFlatZincArgs asks for a solver by "--solver <tag>", a
  * flag is passed only if that solver declares it among the "stdFlags" that
  * the driver lists with "--solvers-json" (read once per executable), and
- * the time limit dblMaxTime is the "--time-limit" of the driver; an
- * executable called without "--solver" is a FlatZinc solver itself, which
- * gets all of them, the time limit as -t. The time limit is in the
+ * the time limit dblMaxTime is the "--time-limit" of the driver. An
+ * executable called without "--solver" is a FlatZinc solver itself, whose
+ * flags are not known, since not all the solvers take all the standard
+ * ones (e.g., Chuffed has no -p): it gets only those that a parameter asks
+ * for, i.e., -p for an intMaxThread other than 1, -f, -n, and the time
+ * limit as -t, and neither -i nor -s. The time limit is in the
  * backend, so that it prints its last assignment and its statistics when
  * stopped; the process is terminated, with those it started, only if it is
  * still running \f$\max\{ 1 , T / 10 \}\f$ seconds after the limit
@@ -342,8 +345,8 @@ class FlatZincCSPSolver : public Solver
   vstrFlatZincArgs = vstrLastAlgPar ,  ///< the arguments of the backend
                                /**< The arguments passed to the executable of
 				* strFlatZincSolver, one per entry (e.g.,
-				* [ "--solver" , "org.gecode.gecode" ]); empty by
-				* default. */
+				* [ "--solver" , "org.gecode.gecode" ]);
+				* empty by default. */
   vstrLastAlgParFZCSP          ///< first new vector-of-string parameter of
                                ///< derived classes
   };
@@ -524,10 +527,11 @@ class FlatZincCSPSolver : public Solver
   * process ended by itself, 1 if it was terminated because it outlived the
   * time limit dblMaxTime, 2 if it was terminated at an assignment of value
   * at most dblLwCutOff, and -1 if it could not be run. \p objective tells
-  * if the model has an objective. */
+  * if the model has an objective, and \p elapsed is the time the process
+  * ran. */
 
  int run_backend( const std::string & fzn , bool objective ,
-		  std::string & out );
+		  std::string & out , double & elapsed );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// reads the FlatZinc output \p out into the solution, returning the status
