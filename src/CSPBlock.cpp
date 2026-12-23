@@ -1458,7 +1458,6 @@ void CSPBlock::guts_of_reset_structure( void )
 
  std::vector< Index >().swap( v_local );
  v_copies.clear();
- v_orig.clear();
  f_structure = kNoStructure;
  }
 
@@ -1582,7 +1581,6 @@ void CSPBlock::guts_of_set_structure( int type )
   add_nested_Block( sub );
   }
 
- v_orig = std::move( orig );
  f_structure = type;
  }
 
@@ -2470,6 +2468,30 @@ void CSPBlock::chg_domains( Subset && nms , v_v_int && domains , bool ordered ,
  if( changed.empty() )
   return;  // nothing changes, avoid issuing the Modification
 
+ // with a structure, each new domain goes to the sub-Block of the group of
+ // its variable and to each one holding a copy of it, which change their
+ // own representations; their universes are those of the father, so that
+ // all is checked here, before anything changes
+ std::map< Index , std::pair< Subset , v_v_int > > sd;
+ if( ( ! dry ) && ( f_structure != kNoStructure ) )
+  for( Index k = 0 ; k < changed.size() ; ++k ) {
+   const auto i = changed[ k ];
+   const auto u = get_universe( i );
+   v_int d;
+   for( Index j = 0 ; j < u.size() ; ++j )
+    if( nf[ k ][ j ] )
+     d.push_back( u[ j ] );
+   auto & [ loc , dom ] = sd[ v_group[ i ] ];
+   loc.push_back( v_local[ i ] );
+   dom.push_back( d );
+   for( const auto & [ g , v , l ] : v_copies )
+    if( v == i ) {
+     auto & [ cloc , cdom ] = sd[ g ];
+     cloc.push_back( l );
+     cdom.push_back( d );
+     }
+   }
+
  if( dry )
   c = CSPBlockMod::changes_of( CSPBlockMod::eChgDomain );
  else {
@@ -2482,35 +2504,11 @@ void CSPBlock::chg_domains( Subset && nms , v_v_int && domains , bool ordered ,
     std::copy( nf[ k ].begin() , nf[ k ].end() , v_domain.begin() + first );
    }
 
-  if( f_structure != kNoStructure ) {
-   // each new domain to the sub-Block of the group of its variable and to
-   // each one holding a copy of it, which change their own representations
-   std::map< Index , std::pair< Subset , v_v_int > > sd;
-   for( auto i : changed ) {
-    const auto d = get_domain( i );
-    auto & [ loc , dom ] = sd[ v_group[ i ] ];
-    loc.push_back( v_local[ i ] );
-    dom.push_back( d );
-    for( const auto & [ g , v , l ] : v_copies )
-     if( v == i ) {
-      auto & [ cloc , cdom ] = sd[ g ];
-      cloc.push_back( l );
-      cdom.push_back( d );
-      }
-    }
-   f_forwarding = true;
-   try {
-    for( auto & [ g , ld ] : sd )
-     group_Block( g ).chg_domains( std::move( ld.first ) ,
-				   std::move( ld.second ) , false , issueMod ,
-				   issueAMod );
-    }
-   catch( ... ) {
-    f_forwarding = false;
-    throw;
-    }
-   f_forwarding = false;
-   }
+  if( f_structure != kNoStructure )
+   for( auto & [ g , ld ] : sd )
+    group_Block( g ).chg_domains( std::move( ld.first ) ,
+				  std::move( ld.second ) , false , issueMod ,
+				  issueAMod );
   else
    if( view )
     for( Index k = 0 ; k < changed.size() ; ++k )
@@ -2553,6 +2551,7 @@ void CSPBlock::sync_abstract( Index i , const v_flag & old ,
  // what is beneath the view changes by what has changed, so that the values
  // that an abstract restriction hides stay beneath it
  bool removed = false , added = false;
+ v_flag lifted( last - first , 0 );  // added while beneath the view
  long amin = 0 , amax = 0 , omin = 0 , omax = 0 , nmin = 0 , nmax = 0;
  bool oany = false , nany = false;
  for( auto s = first ; s < last ; ++s ) {
@@ -2567,11 +2566,13 @@ void CSPBlock::sync_abstract( Index i , const v_flag & old ,
    nmax = nany ? std::max< long >( nmax , val[ s ] ) : val[ s ];
    nany = true;
    }
-  if( o && ! n ) {
-   v_base[ s ] = 0;
+  if( o && ! n ) {  // unless it was beneath when it was added [see below]
+   if( v_one.empty() || ( v_one[ s ] < 3 ) )
+    v_base[ s ] = 0;
    removed = true;
    }
   if( n && ! o ) {
+   lifted[ s - first ] = v_base[ s ];
    v_base[ s ] = 1;
    amin = added ? std::min< long >( amin , val[ s ] ) : val[ s ];
    amax = added ? std::max< long >( amax , val[ s ] ) : val[ s ];
@@ -2616,10 +2617,11 @@ void CSPBlock::sync_abstract( Index i , const v_flag & old ,
  if( v_y.empty() || ! ( removed || added ) )
   return;
  // the indicator of a removed value is fixed to 0, that of an added one is
- // unfixed; if the removed one was fixed to 1, the others, which that
- // fixing hid, are held fixed to 0, and all of them are as they were when
- // the value comes back; one fixed to 1 is unfixed if another value is
- // added
+ // unfixed, the removals first; if the removed one was fixed to 1 the
+ // others, which that fixing hid, are held fixed to 0, and they are as
+ // they were when it comes back [see v_one]. A value added that a fixing
+ // of its indicator hid stays beneath the view, and it is hidden again
+ // when it is removed, so that the undo gives the fixing back
  const auto fix0 = [ & ]( ColVariable & y ) {
   if( y.is_fixed() )
    y.is_fixed( false , par );
@@ -2627,11 +2629,14 @@ void CSPBlock::sync_abstract( Index i , const v_flag & old ,
   y.is_fixed( true , par );
   };
  for( auto s = first ; s < last ; ++s ) {
+  if( ! ( old[ s - first ] && ( ! v_domain[ s ] ) ) )
+   continue;
   auto & y = v_y[ s ];
-  const bool o = old[ s - first ] , n = v_domain[ s ];
-  if( o && ! n ) {
-   const bool one = y.is_fixed() && ( y.get_value() > 0.5 );
-   fix0( y );
+  const bool one = y.is_fixed() && ( y.get_value() > 0.5 );
+  fix0( y );
+  if( v_one[ s ] >= 3 )  // lifted: held again, or fixed to 0 again
+   v_one[ s ] = v_one[ s ] == 3 ? 2 : 0;
+  else
    if( one ) {
     v_one[ s ] = 1;
     for( auto t = first ; t < last ; ++t )
@@ -2640,23 +2645,33 @@ void CSPBlock::sync_abstract( Index i , const v_flag & old ,
       v_one[ t ] = 2;
       }
     }
+  }
+ for( auto s = first ; s < last ; ++s ) {
+  if( ! ( v_domain[ s ] && ( ! old[ s - first ] ) ) )
+   continue;
+  auto & y = v_y[ s ];
+  const bool zero = y.is_fixed() && ( y.get_value() < 0.5 );
+  if( y.is_fixed() )
+   y.is_fixed( false , par );
+  const auto was = v_one[ s ];
+  v_one[ s ] = 0;
+  if( was == 1 ) {  // its fixing to 1 back, and the others released
+   y.set_value( 1 );
+   y.is_fixed( true , par );
+   for( auto t = first ; t < last ; ++t )
+    if( v_one[ t ] == 2 ) {
+     v_y[ t ].is_fixed( false , par );
+     v_one[ t ] = 0;
+     }
    }
   else
-   if( n && ! o ) {
-    if( y.is_fixed() )
-     y.is_fixed( false , par );
-    if( v_one[ s ] == 1 ) {
-     y.set_value( 1 );
-     y.is_fixed( true , par );
-     for( auto t = first ; t < last ; ++t )
-      if( v_one[ t ] == 2 ) {
-       v_y[ t ].is_fixed( false , par );
-       v_one[ t ] = 0;
-       }
-     }
-    v_one[ s ] = 0;
-    }
+   if( was == 2 )
+    v_one[ s ] = 3;
+   else
+    if( zero && lifted[ s - first ] )
+     v_one[ s ] = 4;
   }
+ // one fixed to 1 is unfixed if another value is added
  for( auto s = first ; s < last ; ++s ) {
   auto & y = v_y[ s ];
   if( ( ! v_domain[ s ] ) || ( ! y.is_fixed() ) || ( y.get_value() < 0.5 ) )
@@ -2804,9 +2819,6 @@ void CSPBlock::add_values( Subset && nms , v_v_int && values ,
 
 void CSPBlock::add_Modification( sp_Mod mod , ChnlName chnl )
 {
- if( ( f_structure != kNoStructure ) && ( ! f_forwarding ) )
-  lift_domain_Modification( mod , chnl );
-
  // a change of the abstract representation made by someone else is brought
  // into the physical one; what this CSPBlock issues itself, and what a
  // sub-Block has digested already, goes on untouched
@@ -2819,32 +2831,6 @@ void CSPBlock::add_Modification( sp_Mod mod , ChnlName chnl )
 			   "cannot follow" ) );
 
  Block::add_Modification( mod , chnl );
- }
-
-/*--------------------------------------------------------------------------*/
-
-void CSPBlock::lift_domain_Modification( const sp_Mod & mod , ChnlName chnl )
-{
- const auto sm = std::dynamic_pointer_cast< const CSPBlockSbstMod >( mod );
- if( ( ! sm ) || ( sm->type() != CSPBlockMod::eChgDomain ) )
-  return;
- const auto it = std::find( v_Block.begin() , v_Block.end() ,
-			    sm->get_Block() );
- if( it == v_Block.end() )
-  return;
- const auto & sub = *static_cast< CSPBlock * >( *it );
- const auto & orig = v_orig[ it - v_Block.begin() ];
-
- // the new domains of the variables of the father, which go to the other
- // sub-Block holding them, the one that has changed finding nothing to do
- Subset nms;
- v_v_int doms;
- for( auto l : sm->nms() ) {
-  nms.push_back( orig[ l ] );
-  doms.push_back( sub.get_domain( l ) );
-  }
- chg_domains( std::move( nms ) , std::move( doms ) , false ,
-	      make_par( eNoBlck , chnl ) );
  }
 
 /*--------------------------------------------------------------------------*/

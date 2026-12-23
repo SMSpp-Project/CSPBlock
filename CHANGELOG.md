@@ -213,9 +213,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nested changes undone in the reverse order give back what was there;
   `generate_abstract_variables()` fixes to 0 the indicators of the holes;
   with a structure, `chg_domains()` of the father goes to the sub-Block of
-  each variable and to its copies, and a change of the domains of a
-  sub-Block made otherwise goes to the father and to the other sub-Block
-  holding the variable; any other change of an abstract Variable, Constraint or
+  each variable and to its copies, while a fixing in a sub-Block stays in
+  it; any other change of an abstract Variable, Constraint or
   Objective of the `CSPBlock` made by someone else throws, where it was lost
   in silence; `add_variables()` throws once the abstract Variable are
   generated, where `var()` and `set_abstract_solution()` went past them

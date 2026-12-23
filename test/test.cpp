@@ -1195,6 +1195,25 @@ static void test_nested_undo( void )
 	   CC( CC::eRemove , { 0 } , { 2 } ) );
    nested( b , AC( AC::eFixX , { 0 } , { p2 } ) ,
 	   CC( CC::eRemove , { 0 } , { 1 } ) );
+   // values that an indicator fixed to 1 hid, brought in by a domain that
+   // has not its value: the view is the new domain, and the undos, in the
+   // reverse order, give back the fixing and then the whole domain
+   nested( b , AC( AC::eFixX , { 1 } , { p2 } ) ,
+	   CC( CC::eSetDomain , { 0 } , { 1 , 3 } , { 2 } ) );
+   {
+    std::unique_ptr< Change > u1( AC( AC::eFixX , { 1 } , { p2 } ).apply(
+				    & b , true , eNoBlck , eModBlck ) );
+    std::unique_ptr< Change > u2( CC( CC::eSetDomain , { 0 } , { 1 , 3 } ,
+				      { 2 } ).apply( & b , true ) );
+    assert( b.get_domain( 0 ) == v_int( { 1 , 3 } ) );
+    check_view( b );
+    delete u2->apply( & b );
+    assert( b.get_domain( 0 ) == v_int( { 2 } ) );
+    check_view( b );
+    delete u1->apply( & b , false , eNoBlck , eModBlck );
+    assert( b.get_domain( 0 ) == u );
+    check_view( b );
+    }
    }
   else {
    // a value added by add_values() under a bound set before it is in the
@@ -1645,32 +1664,20 @@ static void test_structure( void )
  b.chg_domains( Block::Subset{ 2 } , { let } );
  assert( ( s0.get_domain( 1 ) == let ) && ( s1.get_domain( 3 ) == let ) );
 
- // a fixing of an indicator of a sub-Block is its own, and goes up
- {
-  const AbstractPath py( & s1.get_indicators()[ 1 ] , & s1 );
-  std::unique_ptr< Change > undo( AbstractChange( AbstractChange::eFixX ,
-   { 0 } , { py } ).apply( & s1 , true , eNoBlck , eModBlck ) );
-  assert( ( s1.get_domain( 0 ) == v_int( { 1 } ) ) &&
-	  ( b.get_domain( 1 ) == v_int( { 1 } ) ) );
-  check_view( s1 );
-  delete undo->apply( & s1 , false , eNoBlck , eModBlck );
-  assert( ( s1.get_domain( 0 ) == v_int( { 1 , 2 } ) ) &&
-	  ( b.get_domain( 1 ) == v_int( { 1 , 2 } ) ) );
-  }
- // one of the copy of a variable goes to the father, and to the sub-Block
- // of its original
+ // a fixing of an indicator of a sub-Block, here of the copy of a
+ // variable, is digested by it and stays in it: the father and the
+ // sub-Block of the original keep their domains
  {
   const auto sl = s1.value_index( 3 , 3 );
   const AbstractPath py( & s1.get_indicators()[ sl ] , & s1 );
   std::unique_ptr< Change > undo( AbstractChange( AbstractChange::eFixX ,
    { 0 } , { py } ).apply( & s1 , true , eNoBlck , eModBlck ) );
   assert( ( s1.get_domain( 3 ) == v_int( { 1 , 2 } ) ) &&
-	  ( b.get_domain( 2 ) == v_int( { 1 , 2 } ) ) &&
-	  ( s0.get_domain( 1 ) == v_int( { 1 , 2 } ) ) );
-  check_view( s0 );
+	  ( b.get_domain( 2 ) == let ) && ( s0.get_domain( 1 ) == let ) );
+  check_view( s1 );
   delete undo->apply( & s1 , false , eNoBlck , eModBlck );
-  assert( ( s1.get_domain( 3 ) == let ) && ( b.get_domain( 2 ) == let ) &&
-	  ( s0.get_domain( 1 ) == let ) );
+  assert( s1.get_domain( 3 ) == let );
+  check_view( s1 );
   }
  b.unregister_Solver( & fb );
  assert( b.get_abstract_variables().empty() && b.get_indicators().empty() );

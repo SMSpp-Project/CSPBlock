@@ -834,12 +834,16 @@ class CSPBlock : public Block
   * set by someone else stays, and a change undone after the ones that came
   * after it, abstract or physical, gives back the domains and their view of
   * before, a branching only removing values and its undo only giving them
-  * back; a value added that the view hid makes the view let it in, which
-  * the undo of the change does not give back. With an eDryRun \p
+  * back. A value added that the view hid is let in: if a fixing of an
+  * indicator hid it, it stays beneath the view and the undo hides it again
+  * with that fixing, while a bound or a fixing of the ColVariable that hid
+  * it is widened or undone for good. With an eDryRun \p
   * issueAMod only the current domains change, the abstract representation
   * having made the change itself. With
   * a structure, the new domain of a variable goes to the sub-Block of its
-  * group and to each copy of it, which change their own representations.
+  * group and to each copy of it, which change their own representations;
+  * a change made in a sub-Block does not come back to the father [see
+  * add_Modification()].
   * An exception is thrown, and nothing changes, if a variable is not there,
   * is repeated, or a value is not in its universe. */
 
@@ -907,10 +911,10 @@ class CSPBlock : public Block
   * CSPBlock, e.g., of the side of a row, throws std::logic_error, since the
   * physical representation would lose it. A Modification issued by the
   * CSPBlock itself, or by a sub-Block, which has digested it already, goes
-  * on untouched; with a structure, however, a change of the domains of a
-  * sub-Block not made by the father, e.g., by a fixing of one of its
-  * indicators, changes the domain of the variable of the father, and so of
-  * the other sub-Block holding it [see chg_domains()]. */
+  * on untouched. With a structure, a fixing of an indicator of a
+  * sub-Block, which the sub-Block digests, stays in it: it changes neither
+  * the domain of the father nor those of the other sub-Block holding the
+  * same variable, the sub-Block of a decomposition being solved apart. */
 
  void add_Modification( sp_Mod mod , ChnlName chnl = 0 ) override;
 
@@ -1146,12 +1150,6 @@ class CSPBlock : public Block
  bool digest_domain_Modification( const sp_Mod & mod , ChnlName chnl );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// brings the change of the domains of a sub-Block of a structure into
- /// the father and into the other sub-Block holding the same variables
-
- void lift_domain_Modification( const sp_Mod & mod , ChnlName chnl );
-
-/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// brings a change of the abstract Objective into the costs, returning
  /// false if \p mod is not one of it
 
@@ -1240,14 +1238,6 @@ class CSPBlock : public Block
 
  /// with a structure, the copies: group, original, index in the group
  std::vector< std::tuple< Index , Index , Index > > v_copies;
-
- /// with a structure, the variable of the father of each variable of each
- /// sub-Block, its own ones and its copies
- std::vector< std::vector< Index > > v_orig;
-
- /// true while the father of a structure gives a domain to its sub-Block,
- /// which then need not give it back [see add_Modification()]
- bool f_forwarding = false;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  // the abstract representation [see generate_abstract_variables() and
