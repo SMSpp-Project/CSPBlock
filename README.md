@@ -97,7 +97,8 @@ follows is about building the module yourself.
   Chuffed), on Linux x86_64 the official bundle under a prefix and with no
   root, and on macOS the cask `minizincide` of Homebrew (the formula
   `minizinc` has no CP-SAT and no Chuffed), and
-  `tools/install_flatzinc_backends.ps1` the bundle on Windows; the
+  `tools/install_flatzinc_backends.ps1` the bundle on Windows, which the
+  first runs in a shell of MSYS2 (since SMS++ 0.9.0); the
   installation scripts of the umbrella call them. The Gecode of the bundle
   is linked with its graphical interface, and on a system with no graphics
   it needs the libraries of OpenGL, EGL and X11 (on Ubuntu, `libgl1 libegl1
