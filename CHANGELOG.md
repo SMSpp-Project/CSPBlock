@@ -9,6 +9,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- soft constraints in the abstract representation of `CSPBlock`: with the
+  indicators, each soft constraint k has a binary `ColVariable` b_k (static
+  group `b`, dynamic group `b+` for those that turn soft or are added
+  later), the half reification b_k = 1 => T_k (the new
+  `HalfReifiedConstraint`) and the term w_k (1 - b_k) of the Objective,
+  whose coefficient of b_k is - w_k while the constraint is active and soft
+  and 0 otherwise, the constant being the sum of those w_k;
+  `chg_weights()`, `chg_active()` and `add_constraints()` keep them so, also
+  once the Objective is there, and a relaxation or an enforcement of the
+  half reification made from outside is the activity of its constraint;
+  `get_soft_indicator()`, `get_half_reification()` and `has_soft()`
+
+- `FlatZincCSPSolver` half reifies each active soft constraint, as
+  `var bool: csp_b<k>` and `constraint csp_b<k> -> T_k`, with its weight
+  scaled as the costs in the term `w_k * (1 - bool2int(csp_b<k>))` of the
+  objective it minimizes, so that a solution is optimal for the weighted
+  problem, `kInfeasible` means that the active hard constraints have no
+  solution, and the bounds after `kOK` and `kStopTime` hold with soft
+  constraints too
+
+- the copy of a `CSPBlock`, its R3 Block: `get_R3_Block()` with no
+  Configuration gives a `CSPBlock` with the same physical representation,
+  the indicators if it has them and the same structure, the sub-Block with
+  their own data; `map_back_solution()` and `map_forward_solution()` map
+  the values of the abstract Variable and the duals of the rows by index,
+  and `map_forward_Modification()` replays each `CSPBlockMod` on the copy
+  with the current data, so that `LagrangianDualSolver` with
+  `int_LDSlv_iBCopy` 1 and the parallel `BranchAndXSolver` can use it
+
+- the soft n queens in `test/battery.cpp`, a positive table of the
+  permutations with soft diagonals and a soft row of the first queen,
+  whose optimum is also computed without `CSPBlock`, solved by the
+  `TableCSPSolver` and the `FlatZincCSPSolver` of the new
+  `test/BSPar-soft.txt`; the battery takes its BlockSolverConfig as a
+  fourth argument, and the ComputeConfig of its `FlatZincCSPSolver` are the
+  fragments `test/FZCfg.txt`, `FZCfg-gecode.txt` and `FZCfg-chuffed.txt`
+
 - `FlatZincCSPSolver` passes the parameters of `Solver` to the backend by
   the flags of FlatZinc: `intMaxThread` as `-p`, the new `intFZFreeSearch`
   as `-f`, `intMaxSol` as `-n` with no objective, and `-i` and `-s`, to the
@@ -191,6 +228,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [see `shim/boost_process_v1.hpp.in`]
 
 ### Fixed
+
+- `FlatZincCSPSolver` returned `kError` in place of `kInfeasible`, and
+  `kLowPrecision` in place of `kOK`, with an active soft constraint, which
+  the backend enforced as a hard one; it is now half reified [see Added]
+
+- a constraint added after `generate_abstract_constraints()` has its
+  abstract `Constraint`, in the dynamic group of its kind, so that the
+  abstract and the physical representation still agree; before, it was not
+  in the abstract one
+
+- `generate_objective()`, `set_structure()`, `chg_weights()`,
+  `chg_active()` and `add_constraints()` no longer refuse an active soft
+  constraint, whose weight is now in the Objective
 
 - `FlatZincCSPSolver` gives `dblMaxTime` to the backend, as the
   `--time-limit` of the MiniZinc driver or the `-t` of a FlatZinc solver,

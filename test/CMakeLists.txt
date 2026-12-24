@@ -47,8 +47,8 @@ set_tests_properties(${modName}_unit_test PROPERTIES LABELS "${modName}")
 
 # ----- CSPBlock_battery_test ----------------------------------------------- #
 
-# one test per line of the batch file: the family, the size and the number
-# of the solutions of the instance [see battery.cpp]
+# one test per line of the batch file: the family, the size, the number of
+# the solutions of the instance and its BlockSolverConfig [see battery.cpp]
 add_executable(${modName}_battery_test battery.cpp)
 target_link_libraries(${modName}_battery_test PRIVATE
                       ${modNamespace}::${modName})
@@ -73,7 +73,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS batch)
 # the tests write their netCDF files in the build directory, where the
 # BlockSolverConfig and the ComputeConfig they read are copied
 foreach (cfg BPar-D.txt BPar-I.txt BPar-U.txt BPar-W.txt BSPar.txt
-        BSPar-process.txt)
+        BSPar-process.txt BSPar-soft.txt FZCfg.txt FZCfg-chuffed.txt
+        FZCfg-gecode.txt)
     configure_file(${cfg} ${CMAKE_CURRENT_BINARY_DIR}/${cfg} COPYONLY)
 endforeach ()
 

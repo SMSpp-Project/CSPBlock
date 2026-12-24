@@ -18,7 +18,8 @@
  * The linear case of the catalogue (kLinear) is already an FRowConstraint and
  * is not here; the classes here are the global ones, i.e., AllDifferent,
  * Table (positive and negative), Element and Cumulative, plus NotEqual for a
- * kLinear with the kNE operator, which is not a single row.
+ * kLinear with the kNE operator, which is not a single row, and
+ * HalfReified, which ties a soft constraint to its binary ColVariable.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -465,6 +466,40 @@ class NotEqualConstraint : public CSPConstraint
  ~NotEqualConstraint() override = default;
 
  };  // end( class( NotEqualConstraint ) )
+
+/*--------------------------------------------------------------------------*/
+/*----------------------- CLASS HalfReifiedConstraint ----------------------*/
+/*--------------------------------------------------------------------------*/
+/// the half reification of a soft constraint by its binary ColVariable
+/** A soft constraint \f$T_k\f$ of weight \f$w_k\f$ has in the abstract
+ * representation a binary ColVariable \f$b_k\f$, worth \f$w_k (1 - b_k)\f$
+ * in the Objective, and this :Constraint, the half reification
+ * \f$b_k = 1 \Rightarrow T_k\f$ [see CSPBlock]. Its ColVariable are the
+ * distinct ones of the scope of \f$T_k\f$, followed by \f$b_k\f$, the last
+ * one; it is satisfied if \f$b_k\f$ is 0, rounded to the nearest integer,
+ * or if \f$T_k\f$ holds at the values of the scope. As for the kinds of
+ * \f$T_k\f$ without a linear relaxation, there is none. */
+
+class HalfReifiedConstraint : public CSPConstraint
+{
+ public:
+
+ explicit HalfReifiedConstraint( Block * fblock = nullptr )
+  : CSPConstraint( fblock ) {}
+
+ ~HalfReifiedConstraint() override = default;
+
+ /// evaluates \f$b_k = 1 \Rightarrow T_k\f$ [see CSPConstraint::compute()]
+
+ int compute( bool changedvars = true ) override;
+
+ /// returns the binary ColVariable \f$b_k\f$, the last one
+
+ [[nodiscard]] ColVariable * indicator( void ) const {
+  return( f_var.empty() ? nullptr : f_var.back() );
+  }
+
+ };  // end( class( HalfReifiedConstraint ) )
 
 /** @} end( group( CSPGlobalConstraints_CLASSES ) ) */
 

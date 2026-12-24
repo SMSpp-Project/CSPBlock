@@ -47,6 +47,7 @@
 #include "FRealObjective.h"
 #include "LinearFunction.h"
 #include "TableCSPSolver.h"
+#include "UpdateSolver.h"
 
 // the checks hold in every build type, Release included
 #undef NDEBUG
@@ -1789,7 +1790,8 @@ static void test_sol_feasible( void )
  b.chg_active( true , Block::Subset{ 0 } );
  assert( ! b.is_feasible( true ) );
 
- // the weights: a soft constraint is relaxed, a hard one enforced
+ // the weights: a soft constraint is relaxed, its half reification holding
+ // with its new b_0 at 0, a hard one enforced
  std::vector< double > w = { 2 };
  b.chg_weights( w , Block::Subset{ 0 } );
  assert( b.is_sol_feasible( s33.get() ) && b.is_feasible( true ) );
@@ -2093,6 +2095,35 @@ static void test_backend_process( void )
   c = { 0 , 0 };
   b.chg_costs( c , Block::Subset{ b.value_index( 0 , 2 ) ,
 				  b.value_index( 0 , 3 ) } );
+
+  // a soft constraint, x0 <= 1 of weight 2.5: unsatisfiability is that of
+  // the hard ones, kInfeasible as for a hard problem
+  const auto k = b.get_number_constraints();
+  b.add_constraints( { CSPBlock::kLinear } , { { 0 } } ,
+		     { { 1 , CSPBlock::kLE , 1 } } , { 2.5 } );
+  assert( s[ 5 ]->compute() == Solver::kInfeasible );
+  assert( s[ 5 ]->get_lb() == Inf< Solver::OFValue >() );
+  // the model half reifies it, its weight scaled by 10^6 being paid if its
+  // csp_b is false, and minimizes csp_obj; the solution, x0 = 2, violates
+  // it, and is proven optimal
+  std::filesystem::remove( echo );
+  assert( s[ 6 ]->compute() == Solver::kOK );
+  assert( s[ 6 ]->get_ub() == 2.5 );
+  {
+   std::ifstream f( echo );
+   std::ostringstream m;
+   m << f.rdbuf();
+   const auto has = [ & ]( const std::string & t ) {
+    return( m.str().find( t ) != std::string::npos );
+    };
+   const auto bk = "csp_b" + std::to_string( k );
+   assert( has( "var bool: " + bk + ";" ) &&
+	   has( "constraint " + bk + " -> ( 0 + 1 * x0 <= 1 );" ) &&
+	   has( " + 2500000 * ( 1 - bool2int( " + bk + " ) )" ) &&
+	   has( "minimize csp_obj;" ) && ( ! has( "weight(" ) ) );
+   }
+  std::filesystem::remove( echo );
+  b.chg_active( false , Block::Subset{ k } );
   }
 
  bsc->clear();
@@ -2282,24 +2313,50 @@ static void test_structure( void )
  assert( lfu->get_coefficient( 1 ) == 3 );
  assert( refuses( [ & ]() { u.add_variables( { let } ); } ) );
 
- // a soft constraint has no place in the Objective
+ // an active soft constraint, which the sub-Block of its group has with
+ // its b_k, and whose weight is in its Objective
  CSPBlock w;
- w.load( { let , let } , { CSPBlock::kLinear } , { { 0 , 1 } } ,
-	 { { 1 , -1 , CSPBlock::kNE , 0 } } , { 2 } );
- apply_config( w , "BPar-I.txt" );
+ w.load( { let , let , let } , { CSPBlock::kLinear , CSPBlock::kLinear } ,
+	 { { 0 , 1 } , { 1 , 2 } } ,
+	 { { 1 , -1 , CSPBlock::kNE , 0 } , { 1 , 1 , CSPBlock::kLE , 4 } } ,
+	 { 2 , Inf< double >() } );
+ w.set_variable_groups( { 0 , 0 , 1 } );
+ apply_config( w , "BPar-D.txt" );
  w.generate_abstract_variables();
- assert( refuses( [ & ]() { w.generate_objective(); } ) );
+ w.generate_abstract_constraints();
+ w.generate_objective();
+ auto & w0 = *static_cast< CSPBlock * >( w.get_nested_Block( 0 ) );
+ assert( w0.get_soft_indicator( 0 ) && ( ! w.get_soft_indicator( 0 ) ) );
+ const auto lfw = static_cast< LinearFunction * >(
+	   static_cast< FRealObjective * >( w0.get_objective() )
+	    ->get_function() );
+ assert( lfw->get_constant_term() == 2 );
  }
 
 /*--------------------------------------------------------------------------*/
-/// the five setters that would make an active soft constraint, accepted
-/// before generate_objective() and refused after it
+/// the value of the abstract Objective at the values of its Variable
 
-static void test_soft_refusal( void )
+static double objective_value( CSPBlock & b )
+{
+ auto lf = static_cast< LinearFunction * >(
+	    static_cast< FRealObjective * >( b.get_objective() )
+	     ->get_function() );
+ lf->compute( true );
+ return( lf->get_value() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a soft constraint in the abstract representation: its b_k, its half
+/// reification and its term of the Objective follow the five setters that
+/// change a weight or an activity, also once the Objective is there, and
+/// what is added after the generation is there too, so that the abstract
+/// and the physical representation agree
+
+static void test_soft_abstract( void )
 {
  const auto inf = Inf< double >();
  const v_int let = { 1 , 2 , 3 };
- CSPBlock b;
+ ViewCSPBlock b;
  b.load( { let , let } , { CSPBlock::kLinear , CSPBlock::kLinear } ,
 	 { { 0 , 1 } , { 0 , 1 } } ,
 	 { { 1 , -1 , CSPBlock::kNE , 0 } , { 1 , 1 , CSPBlock::kLE , 5 } } ,
@@ -2308,41 +2365,263 @@ static void test_soft_refusal( void )
  apply_config( b , "BPar-I.txt" );
  b.generate_abstract_variables();
  b.generate_abstract_constraints();
-
- // before the Objective, each of them goes through, and is undone
- std::vector< double > w = { 3 };
- b.chg_active( true , Block::Range( 0 , 1 ) );
- b.chg_active( false , Block::Subset{ 0 } );
- b.chg_active( true , Block::Subset{ 0 } );
- b.chg_active( false , Block::Range( 0 , 1 ) );
- b.chg_weights( w , Block::Range( 1 , 2 ) );
- w = { inf };
- b.chg_weights( w , Block::Subset{ 1 } );
- w = { 3 };
- b.chg_weights( w , Block::Subset{ 1 } );
- w = { inf };
- b.chg_weights( w , Block::Range( 1 , 2 ) );
- assert( b.is_active( 1 ) && b.is_hard( 1 ) && ( ! b.is_active( 0 ) ) );
-
  b.generate_objective();
- w = { 3 };
- assert( refuses( [ & ]() { b.chg_active( true , Block::Range( 0 , 1 ) ); }
-		  ) );
- assert( refuses( [ & ]() { b.chg_active( true , Block::Subset{ 0 } ); } ) );
- assert( refuses( [ & ]() { b.chg_weights( w , Block::Range( 1 , 2 ) ); } ) );
- assert( refuses( [ & ]() { b.chg_weights( w , Block::Subset{ 1 } ); } ) );
- assert( refuses( [ & ]() {
-  b.add_constraints( { CSPBlock::kAllDifferent } , { { 0 , 1 } } , { {} } ,
-		     { 3 } ); } ) );
- assert( ( ! b.is_active( 0 ) ) && b.is_hard( 1 ) &&
-	 ( b.get_number_constraints() == 2 ) );
+ auto lf = static_cast< LinearFunction * >(
+	    static_cast< FRealObjective * >( b.get_objective() )
+	     ->get_function() );
 
- // what keeps the active constraints hard still goes through
- b.chg_weights( w , Block::Subset{ 0 } );  // inactive
+ // b_0 is there, soft though inactive, after the 6 indicators, with
+ // coefficient 0; the hard constraint has none
+ const auto b0 = b.get_soft_indicator( 0 );
+ const auto h0 = b.get_half_reification( 0 );
+ assert( b0 && h0 && ( ! b.get_soft_indicator( 1 ) ) &&
+	 ( lf->get_num_active_var() == 6 + 1 ) &&
+	 ( lf->is_active( b0 ) == 6 ) && ( lf->get_coefficient( 6 ) == 0 ) &&
+	 ( lf->get_constant_term() == 0 ) && h0->is_relaxed() );
+ const auto term = [ & ]( const ColVariable * v , double c , double ct ) {
+  const auto p = lf->is_active( v );
+  return( ( p < lf->get_num_active_var() ) &&
+	  ( lf->get_coefficient( p ) == c ) &&
+	  ( lf->get_constant_term() == ct ) );
+  };
+
+ // the five setters, each accepted with the Objective there
+ b.chg_active( true , Block::Range( 0 , 1 ) );
+ assert( term( b0 , -2 , 2 ) && ( ! h0->is_relaxed() ) );
+ // the Objective is the violated weight: 2 at ( 1 , 1 ), 0 at ( 1 , 2 ),
+ // and b_0 = 1 at ( 1 , 1 ) violates the half reification only
+ b.set_abstract_solution( v_int{ 1 , 1 } );
+ assert( ( objective_value( b ) == 2 ) &&
+	 ( b.get_objective_value( v_int{ 1 , 1 } ) == 2 ) &&
+	 b.is_feasible( true ) );
+ b0->set_value( 1 );
+ assert( ( ! b.is_feasible( true ) ) &&
+	 b.is_feasible( std::span< const int >( v_int{ 1 , 1 } ) ) );
+ b.set_abstract_solution( v_int{ 1 , 2 } );
+ assert( ( b0->get_value() == 1 ) && ( objective_value( b ) == 0 ) );
+ b.chg_active( false , Block::Subset{ 0 } );
+ assert( term( b0 , 0 , 0 ) && h0->is_relaxed() );
+ b.chg_active( true , Block::Subset{ 0 } );
+ assert( term( b0 , -2 , 2 ) );
+ std::vector< double > w = { 3 };
+ b.chg_weights( w , Block::Range( 0 , 1 ) );
+ assert( term( b0 , -3 , 3 ) );
+ // the hard constraint turns soft: its b_1 and its half reification come
+ // in the dynamic groups, its row is relaxed
+ b.chg_weights( w , Block::Subset{ 1 } );
+ const auto b1 = b.get_soft_indicator( 1 );
+ const auto h1 = b.get_half_reification( 1 );
+ assert( b1 && h1 && term( b1 , -3 , 6 ) && ( ! h1->is_relaxed() ) &&
+	 b.v_lin[ 0 ].is_relaxed() );
+ b.set_abstract_solution( v_int{ 3 , 3 } );  // both violated
+ assert( ( b1->get_value() == 0 ) && ( objective_value( b ) == 6 ) &&
+	 ( b.get_objective_value( v_int{ 3 , 3 } ) == 6 ) );
+ w = { inf };
+ b.chg_weights( w , Block::Range( 1 , 2 ) );  // hard again, b_1 stays
+ assert( term( b1 , 0 , 3 ) && h1->is_relaxed() &&
+	 ( ! b.v_lin[ 0 ].is_relaxed() ) );
+
+ // a soft alldifferent added after the generation: its Constraint, b_2,
+ // its half reification and its term; at ( 2 , 2 ) it is violated, as the
+ // first one, for 3 + 4
+ b.add_constraints( { CSPBlock::kAllDifferent } , { { 0 , 1 } } , { {} } ,
+		    { 4 } );
+ const auto b2 = b.get_soft_indicator( 2 );
+ assert( b2 && b.get_half_reification( 2 ) && term( b2 , -4 , 7 ) );
+ b.set_abstract_solution( v_int{ 2 , 2 } );
+ assert( ( objective_value( b ) == 7 ) &&
+	 ( b.get_objective_value( v_int{ 2 , 2 } ) == 7 ) &&
+	 b.is_feasible( true ) );
+
+ // a hard constraint added after the generation is in the abstract
+ // representation, which agrees with the physical one
+ b.add_constraints( { CSPBlock::kLinear } , { { 0 } } ,
+		    { { 1 , CSPBlock::kLE , 1 } } );
+ assert( ( ! b.get_soft_indicator( 3 ) ) && ( ! b.is_feasible( true ) ) &&
+	 ( ! b.is_feasible( std::span< const int >( v_int{ 2 , 2 } ) ) ) );
+ b.set_abstract_solution( v_int{ 1 , 2 } );
+ assert( b.is_feasible( true ) &&
+	 b.is_feasible( std::span< const int >( v_int{ 1 , 2 } ) ) );
+ b.chg_active( false , Block::Subset{ 3 } );
+ b.set_abstract_solution( v_int{ 2 , 2 } );
+ assert( b.is_feasible( true ) &&
+	 b.is_feasible( std::span< const int >( v_int{ 2 , 2 } ) ) );
+
+ // the relaxation of the half reification made from outside is the
+ // activity of its constraint, whose term follows, and so its enforcement
+ h0->relax( true );
+ assert( ( ! b.is_active( 0 ) ) && term( b0 , 0 , 4 ) );
+ h0->relax( false );
+ assert( b.is_active( 0 ) && term( b0 , -3 , 7 ) );
+
+ // the coefficient of b_0 written again with its value changes nothing,
+ // with another value it has no physical view, nor a fixing of b_0
+ const auto p0 = lf->is_active( b0 );
+ lf->modify_coefficients( LinearFunction::Vec_FunctionValue{ -3 } ,
+			  Block::Range( p0 , p0 + 1 ) );
+ assert( refuses( [ & ]() {
+  lf->modify_coefficients( LinearFunction::Vec_FunctionValue{ -5 } ,
+			   Block::Range( p0 , p0 + 1 ) ); } ) );
+ lf->modify_coefficient( p0 , -3 , eNoMod );
+ assert( refuses( [ & ]() { b0->is_fixed( true ); } ) );
+ b0->is_fixed( false , eNoMod );
+ assert( term( b0 , -3 , 7 ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the copy, the R3 Block of a CSPBlock: the same physical representation
+/// and structure, the same optimum, the changes of the original replayed on
+/// it, the solution mapped back
+
+static void test_copy( void )
+{
+ // the CSPBlock of test_table_solver(): optimum 5 at ( 1 , 1 , 2 )
+ const v_int let = { 1 , 2 , 3 };
+ CSPBlock b;
+ b.load( { { 1 , 2 , 3 } , let , let } ,
+	 { CSPBlock::kExtension , CSPBlock::kLinear , CSPBlock::kLinear } ,
+	 { { 0 , 1 , 2 } , { 1 , 2 } , { 1 , 2 } } ,
+	 { { 1 , 1 , 2 , 2 , 2 , 1 , 3 , 3 , 3 } ,
+	   { 1 , -1 , CSPBlock::kLE , 0 } , { 1 , -1 , CSPBlock::kLE , -1 } } ,
+	 { Inf< double >() , Inf< double >() , 4 } );
+ std::vector< double > c = { 5 , 0 , 2 };
+ b.chg_costs( c , Block::Range( 0 , 3 ) );
+ b.set_search( "int_search([x0],input_order,indomain_min,complete)" );
+ assert( throws( [ & ]() {
+  SimpleConfiguration< int > r3bc( 1 );
+  delete b.get_R3_Block( & r3bc ); } ) );
+
+ std::unique_ptr< CSPBlock > cp( static_cast< CSPBlock * >(
+						 b.get_R3_Block() ) );
+ assert( cp && same( *cp , b ) );
+ const auto solve = []( CSPBlock & blk ) {
+  auto t = static_cast< TableCSPSolver * >(
+				 Solver::new_Solver( "TableCSPSolver" ) );
+  blk.register_Solver( t );
+  const auto st = t->compute();
+  const auto r = std::make_tuple( st , t->get_ub() ,
+				  st == Solver::kOK ? t->get_solution()
+						    : v_int() );
+  blk.unregister_Solver( t , true );
+  return( r );
+  };
+ assert( solve( *cp ) == solve( b ) );
+ assert( std::get< 1 >( solve( *cp ) ) == 5 );
+
+ // the changes of the original replayed on the copy, with the current data
+ // of the original, through an UpdateSolver
+ UpdateSolver us( cp.get() );
+ b.register_Solver( & us );
+ c = { 0.5 };
+ b.chg_costs( c , Block::Range( 2 , 3 ) );          // now 4.5 at ( 3 , 3 , 3 )
+ assert( same( *cp , b ) && ( std::get< 1 >( solve( *cp ) ) == 4.5 ) );
+ std::vector< double > w = { 1 };
+ b.chg_weights( w , Block::Subset{ 2 } );          // now 1.5
  b.chg_active( false , Block::Subset{ 1 } );
- b.chg_active( true , Block::Subset{ 1 } );
- b.add_constraints( { CSPBlock::kAllDifferent } , { { 0 , 1 } } , { {} } );
- assert( ( b.get_number_constraints() == 3 ) && b.is_hard( 2 ) );
+ b.chg_domains( Block::Subset{ 0 } , { { 1 , 3 } } );
+ b.add_constraints( { CSPBlock::kLinear } , { { 0 } } ,
+		    { { 1 , CSPBlock::kLE , 2 } } , { 6 } );
+ assert( same( *cp , b ) && ( solve( *cp ) == solve( b ) ) );
+ {
+  using CC = CSPBlockChange;
+  std::unique_ptr< Change > undo( CC( CC::eRemove , { 0 } , { 1 } ).apply(
+							   & b , true ) );
+  assert( same( *cp , b ) && ( cp->get_domain( 0 ) == v_int{ 3 } ) );
+  delete undo->apply( & b );
+  assert( same( *cp , b ) );
+  }
+ b.unregister_Solver( & us );
+
+ // the abstract representation of both, with the indicators: the solution
+ // of the copy mapped back, the b_k included, and forward
+ apply_config( b , "BPar-I.txt" );
+ apply_config( *cp , "BPar-I.txt" );
+ for( CSPBlock * blk : { & b , cp.get() } ) {
+  blk->generate_abstract_variables();
+  blk->generate_abstract_constraints();
+  blk->generate_objective();
+  }
+ cp->set_abstract_solution( v_int{ 3 , 3 , 3 } );
+ b.set_abstract_solution( v_int{ 1 , 1 , 2 } );
+ b.map_back_solution( cp.get() );
+ assert( ( b.var( 0 ).get_value() == 3 ) &&
+	 ( b.get_soft_indicator( 2 )->get_value() == 0 ) &&
+	 ( b.indicator( b.value_index( 2 , 3 ) ).get_value() == 1 ) );
+ b.set_abstract_solution( v_int{ 1 , 1 , 2 } );
+ b.map_forward_solution( cp.get() );
+ assert( ( cp->var( 0 ).get_value() == 1 ) &&
+	 ( cp->get_soft_indicator( 2 )->get_value() == 1 ) );
+
+ // a change of the universes cannot be replayed on a copy with the
+ // indicators: the original, which has none, has changed, the copy has not
+ CSPBlock o;
+ o.load( { let } , {} , {} , {} );
+ std::unique_ptr< CSPBlock > oc( static_cast< CSPBlock * >(
+						 o.get_R3_Block() ) );
+ apply_config( *oc , "BPar-I.txt" );
+ oc->generate_abstract_variables();
+ UpdateSolver uo( oc.get() );
+ o.register_Solver( & uo );
+ assert( refuses( [ & ]() {
+  o.add_values( Block::Subset{ 0 } , { { 4 } } ); } ) );
+ assert( ( o.get_universe( 0 ).size() == 4 ) &&
+	 ( oc->get_universe( 0 ).size() == 3 ) );
+ o.unregister_Solver( & uo );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the copy of a CSPBlock with a structure: the sub-Block built anew with
+/// the data of these, the changes of the costs replayed into them
+
+static void test_copy_structure( void )
+{
+ // the crossing words of test_structure()
+ const v_int let = { 1 , 2 , 3 };
+ CSPBlock b;
+ b.load( { { 1 , 2 } , { 1 , 2 } , let , let , let } ,
+	 { CSPBlock::kExtension , CSPBlock::kExtension , CSPBlock::kLinear } ,
+	 { { 0 , 2 , 3 } , { 1 , 3 , 4 } , { 1 , 2 } } ,
+	 { { 1 , 1 , 2 , 2 , 2 , 1 } , { 1 , 1 , 1 , 2 , 2 , 3 } ,
+	   { 1 , -1 , CSPBlock::kLE , 5 } } );
+ std::vector< double > c = { 0 , 5 , 0 , 4 };
+ b.chg_costs( c , Block::Range( 0 , 4 ) );
+ b.set_variable_groups( { 0 , 1 , 0 , 0 , 1 } );
+ apply_config( b , "BPar-D.txt" );
+
+ std::unique_ptr< CSPBlock > cp( static_cast< CSPBlock * >(
+						 b.get_R3_Block() ) );
+ assert( same( *cp , b ) &&
+	 ( cp->get_structure_type() == CSPBlock::kDecomposition ) &&
+	 ( cp->get_nested_Blocks().size() == 2 ) &&
+	 ( cp->get_copies() == b.get_copies() ) );
+ for( Block::Index g = 0 ; g < 2 ; ++g )
+  assert( same( *static_cast< CSPBlock * >( cp->get_nested_Block( g ) ) ,
+		*static_cast< CSPBlock * >( b.get_nested_Block( g ) ) ) );
+
+ // a change of the costs of the father goes into the sub-Block of the copy
+ UpdateSolver us( cp.get() );
+ b.register_Solver( & us );
+ c = { 6 };
+ b.chg_costs( c , Block::Subset{ 3 } );
+ auto & s1 = *static_cast< CSPBlock * >( b.get_nested_Block( 1 ) );
+ auto & t1 = *static_cast< CSPBlock * >( cp->get_nested_Block( 1 ) );
+ assert( same( *cp , b ) && same( t1 , s1 ) && ( t1.get_costs()[ 1 ] == 6 ) );
+ b.unregister_Solver( & us );
+
+ // the abstract representation of both: the values of the sub-Block of the
+ // copy mapped back into those of the original
+ for( CSPBlock * blk : { & b , cp.get() } ) {
+  blk->generate_abstract_variables();
+  blk->generate_abstract_constraints();
+  blk->generate_objective();
+  }
+ const v_int fill = { 2 , 1 , 2 , 1 , 1 };
+ cp->set_abstract_solution( fill );
+ b.set_abstract_solution( v_int{ 1 , 2 , 1 , 2 , 3 } );
+ b.map_back_solution( cp.get() );
+ for( Block::Index i = 0 ; i < fill.size() ; ++i )
+  assert( b.var( i ).get_value() == fill[ i ] );
+ assert( b.is_feasible( true ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2437,7 +2716,9 @@ int main( void )
  test_sol_feasible();
  test_objective_x();
  test_structure();
- test_soft_refusal();
+ test_soft_abstract();
+ test_copy();
+ test_copy_structure();
  test_table_solver();
  test_flatzinc_solver();
  test_backend_process();

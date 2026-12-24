@@ -1,0 +1,47 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - -  BSPar-soft.txt - - - - - - - - - - - - - - - -
+#
+# Cross-check BlockSolverConfig for the instances of the battery with soft
+# constraints and a positive table over all the variables [see battery.cpp],
+# those of BSPar.txt after the TableCSPSolver, which goes through the tuples
+# of the table and solves them exactly, soft constraints included:
+#
+#   - TableCSPSolver     the tuples of the table, with no parameter
+#
+#   - FlatZincCSPSolver  the CSPBlock solved by CP-SAT through MiniZinc,
+#                        the soft constraints half reified [see FZCfg.txt]
+#
+#   - FlatZincCSPSolver  the same, solved by Gecode [see FZCfg-gecode.txt]
+#
+#   - FlatZincCSPSolver  the same, solved by Chuffed [see FZCfg-chuffed.txt]
+#
+# A FlatZincCSPSolver whose backend is not installed is left out.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+1  # the BlockSolverConfig is a "differential" one: values are being set
+
+4  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+TableCSPSolver  # 1st: the tuples of the table
+FlatZincCSPSolver  # 2nd: CP-SAT through MiniZinc
+FlatZincCSPSolver  # 3rd: Gecode through MiniZinc
+FlatZincCSPSolver  # 4th: Chuffed through MiniZinc
+
+4  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+*  # [none]
+*FZCfg.txt
+*FZCfg-gecode.txt
+*FZCfg-chuffed.txt
+
+# end of BlockSolverConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - -  END BSPar-soft.txt - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

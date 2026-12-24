@@ -4,8 +4,10 @@
 /** @file
  * Battery for CSPBlock on small instances of known families, each written
  * in FlatZinc as MiniZinc would flatten it: the n queens, the colouring of
- * the map of Australia with k colours, a sudoku, and the scheduling of
- * tasks on a resource of given capacity, minimizing the makespan. For each
+ * the map of Australia with k colours, a sudoku, the scheduling of tasks on
+ * a resource of given capacity, minimizing the makespan, and the soft n
+ * queens, whose rows are a positive table of all the permutations and whose
+ * diagonals and the row 1 of the first queen are soft constraints. For each
  * instance, the CSPBlock read from FlatZinc is written and read back
  * through netCDF and through FlatZinc, and its solutions are enumerated by
  * backtracking on the check of the constraints [see
@@ -13,12 +15,14 @@
  * CSPBlock::is_feasible()], and their number must be the one of the batch
  * file, or, for the scheduling, the one counted by a check of the resource
  * time by time that does not use CSPBlock, which also gives the optimal
- * makespan. Each Solver of the BlockSolverConfig BSPar.txt must then agree
- * with the enumeration: kInfeasible if there is no solution, and otherwise
- * kOK with a feasible solution of the optimal value; a FlatZincCSPSolver
- * whose backend is not installed is left out.
+ * makespan; the optimum of the soft queens is also computed by going
+ * through the permutations without CSPBlock. Each Solver of the
+ * BlockSolverConfig (BSPar.txt, unless the fourth argument names another
+ * one) must then agree with the enumeration: kInfeasible if there is no
+ * solution, and otherwise kOK with a feasible solution of the optimal
+ * value; a FlatZincCSPSolver whose backend is not installed is left out.
  *
- *     CSPBlock_battery_test <family> <size> <solutions | ->
+ *     CSPBlock_battery_test <family> <size> <solutions | -> [<BSPar>]
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -32,6 +36,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -143,6 +148,80 @@ static std::string sudoku( int n )
   }
  o << "solve satisfy;\n";
  return( o.str() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the weight of the soft diagonal constraints of the queens i < j
+
+static double diagonal_weight( int i , int j ) { return( ( j - i ) + 0.5 ); }
+
+/// the weight of the soft constraint q_0 = 1
+
+static const double first_row_weight = 1.75;
+
+/*--------------------------------------------------------------------------*/
+/// the soft n queens: the rows are a positive table of the permutations,
+/// the diagonals and q_0 = 1 are soft; for n = 0, the 4 queens with also
+/// the hard q_0 = q_1, which no permutation satisfies
+
+static std::string soft_queens( int n )
+{
+ const bool unsat = ( n == 0 );
+ if( unsat )
+  n = 4;
+ std::ostringstream o;
+ v_int all( n ) , perm( n );
+ for( int i = 0 ; i < n ; ++i ) {
+  all[ i ] = i;
+  perm[ i ] = i + 1;
+  o << "var 1.." << n << ": q" << i << " :: output_var;\n";
+  }
+ o << "constraint fzn_table_int(" << names( "q" , all ) << ", [";
+ bool first = true;
+ do
+  for( auto v : perm ) {
+   o << ( first ? "" : ", " ) << v;
+   first = false;
+   }
+ while( std::next_permutation( perm.begin() , perm.end() ) );
+ o << "]);\n";
+ for( int i = 0 ; i < n ; ++i )
+  for( int j = i + 1 ; j < n ; ++j ) {
+   const auto x = names( "q" , { i , j } );
+   const auto w = diagonal_weight( i , j );
+   o << "constraint int_lin_ne([1, -1], " << x << ", " << j - i
+     << ") :: weight(" << w << ");\n"
+     << "constraint int_lin_ne([1, -1], " << x << ", " << i - j
+     << ") :: weight(" << w << ");\n";
+   }
+ o << "constraint int_lin_eq([1], [q0], 1) :: weight(" << first_row_weight
+   << ");\n";
+ if( unsat )
+  o << "constraint int_lin_eq([1, -1], [q0, q1], 0);\n";
+ o << "solve satisfy;\n";
+ return( o.str() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the optimum of the soft n queens computed without CSPBlock, going
+/// through the permutations
+
+static double soft_queens_optimum( int n )
+{
+ v_int p( n );
+ for( int i = 0 ; i < n ; ++i )
+  p[ i ] = i + 1;
+ double best = Inf< double >();
+ do {
+  double c = ( p[ 0 ] == 1 ) ? 0 : first_row_weight;
+  for( int i = 0 ; i < n ; ++i )
+   for( int j = i + 1 ; j < n ; ++j )
+    if( std::abs( p[ i ] - p[ j ] ) == j - i )
+     c += diagonal_weight( i , j );
+  best = std::min( best , c );
+  }
+ while( std::next_permutation( p.begin() , p.end() ) );
+ return( best );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -314,13 +393,16 @@ int main( int argc , char ** argv )
 {
  if( argc < 4 ) {
   std::cerr << "usage: " << argv[ 0 ] << " <family> <size> <solutions | ->"
-	    << std::endl;
+	    << " [<BSPar>]" << std::endl;
   return( 1 );
   }
  const std::string family = argv[ 1 ];
  const int size = std::stoi( argv[ 2 ] );
  long expected = ( std::string( argv[ 3 ] ) == "-" ) ? -1
 						      : std::stol( argv[ 3 ] );
+ const std::string bspar = argc > 4 ? argv[ 4 ] : "BSPar.txt";
+ const bool optimized = ( family == "scheduling" ) ||
+                        ( ( family == "softqueens" ) && size );
 
  std::string text;
  double optimum = 0;
@@ -340,10 +422,16 @@ int main( int argc , char ** argv )
       expected = c.first;
      optimum = c.second;
      }
-    else {
-     std::cerr << "unknown family " << family << std::endl;
-     return( 1 );
-     }
+    else
+     if( family == "softqueens" ) {
+      text = soft_queens( size );
+      if( size )
+       optimum = soft_queens_optimum( size );
+      }
+     else {
+      std::cerr << "unknown family " << family << std::endl;
+      return( 1 );
+      }
 
  CSPBlock b;
  std::istringstream in( text );
@@ -378,14 +466,14 @@ int main( int argc , char ** argv )
  Enumerator e( b );
  e.run();
 
- // the Solver of BSPar.txt against the enumeration
+ // the Solver of the BlockSolverConfig against the enumeration
  bool solved = true;
  std::ostringstream slog;
  {
-  auto cfg = Configuration::deserialize( "BSPar.txt" );
+  auto cfg = Configuration::deserialize( bspar );
   auto bsc = dynamic_cast< BlockSolverConfig * >( cfg );
   if( ! bsc ) {
-   std::cerr << "BSPar.txt is not a BlockSolverConfig" << std::endl;
+   std::cerr << bspar << " is not a BlockSolverConfig" << std::endl;
    delete cfg;
    return( 1 );
    }
@@ -411,6 +499,12 @@ int main( int argc , char ** argv )
     sok = ( status == Solver::kOK ) && s->has_var_solution() &&
           ( s->get_ub() == e.best ) &&
           ( ( ! fz ) || b.is_feasible( fz->get_solution() ) );
+   // the soft queens: a solution that a FlatZincCSPSolver proves optimal
+   // has its value as the lower bound, the weights being integers once
+   // scaled
+   if( fz && sok && e.count && ( family == "softqueens" ) &&
+       ( s->get_lb() != e.best ) )
+    sok = false;
    slog << ", " << name << " status " << status << ( sok ? " OK" : " FAILED" );
    solved = solved && sok;
    }
@@ -420,8 +514,7 @@ int main( int argc , char ** argv )
   }
 
  const bool ok = trips && ( ! e.wrong ) && ( e.count == expected ) &&
-                 ( ( family != "scheduling" ) || ( e.best == optimum ) ) &&
-                 solved;
+                 ( ( ! optimized ) || ( e.best == optimum ) ) && solved;
  std::cout << family << " " << size << ": " << b.get_number_variables()
 	   << " variables, " << b.get_number_constraints()
 	   << " constraints, " << e.count << " solutions (expected "
@@ -429,6 +522,8 @@ int main( int argc , char ** argv )
  if( family == "scheduling" )
   std::cout << ", optimal makespan " << e.best << " (expected " << optimum
 	    << ")";
+ if( optimized && ( family == "softqueens" ) )
+  std::cout << ", optimum " << e.best << " (expected " << optimum << ")";
  if( ! trips )
   std::cout << ", round trip FAILED";
  if( e.wrong )

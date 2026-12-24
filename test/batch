@@ -1,5 +1,6 @@
-# The instances of CSPBlock_battery_test: the family, the size and the
-# number of solutions, "-" if the battery counts them by itself.
+# The instances of CSPBlock_battery_test: the family, the size, the
+# number of solutions, "-" if the battery counts them by itself, and the
+# BlockSolverConfig, BSPar.txt if there is none.
 queens 4 2
 queens 5 10
 queens 6 4
@@ -12,3 +13,8 @@ sudoku 4 1
 sudoku 9 1
 scheduling 3 -
 scheduling 5 -
+softqueens 0 0 BSPar-soft.txt
+softqueens 3 6 BSPar-soft.txt
+softqueens 4 24 BSPar-soft.txt
+softqueens 5 120 BSPar-soft.txt
+softqueens 6 720 BSPar-soft.txt

@@ -29,17 +29,22 @@ constraint, relaxed unless it is active and hard, the global ones carrying a
 check of an assignment and, where a cheap one is valid, a linear
 relaxation; on request, it also has a binary indicator per value, fixed to
 0 for the values out of the domain, with the Objective of the costs of the
-values. The current domains are the source of truth: a change of them moves
-the bounds and the fixings, and a bound, a fixing or a term of the Objective
-set by someone else (e.g., a branching or a Lagrangian dual) is brought into
-the domains and the costs. Out of the groups of the variables,
+values, and a binary variable per soft constraint, which implies the
+constraint and whose falsity costs its weight in the Objective. The current
+domains are the source of truth: a change of them moves the bounds and the
+fixings, and a bound, a fixing or a term of the Objective set by someone
+else (e.g., a branching or a Lagrangian dual) is brought into the domains
+and the costs. Out of the groups of the variables,
 `set_structure()` builds one sub-`CSPBlock` per group, with copies of the
 variables a constraint shares with another group, and the rows that tie the
 copies to their originals in the father, which a `LagrangianDualSolver`
 dualizes into a Lagrangian decomposition. The tool `smspp_cwgen` writes
 random crosswords with a planted fill whose groups are the slots, on which
 the battery `batch-structure` of `tests/CSPBlock` compares that
-decomposition with the optimum.
+decomposition with the optimum. The copy of a `CSPBlock` is its R3 Block,
+on which its changes are replayed, so that a `LagrangianDualSolver` can
+work on copies of the sub-`CSPBlock` and a `BranchAndXSolver` can explore
+in parallel.
 
 A `CSPBlock` is read from a subset of FlatZinc, the language into which
 MiniZinc flattens a model for a solver (the documentation of `load()` lists
@@ -54,8 +59,9 @@ removing or splitting a value) and brings them back.
 A `CSPBlock` is solved by `FlatZincCSPSolver`, which writes its FlatZinc as
 a MiniZinc model, runs the MiniZinc driver on it as a separate process with
 the backend chosen by its parameters (e.g., OR-Tools CP-SAT, Gecode or
-Chuffed) and reads the solution back; the costs of the values are the
-objective it minimizes, and its time limit, its threads and its cutoffs are
+Chuffed) and reads the solution back; the costs of the values and the
+weights of the soft constraints, each half reified, are the objective it
+minimizes, and its time limit, its threads and its cutoffs are
 the flags of the backend and a constraint of the model. Its configuration
 is `config/FlatZincCfg.txt`, installed with the module, which every user
 reads and changes by an override (e.g., of the time limit). A `CSPBlock` one of whose tables covers all its

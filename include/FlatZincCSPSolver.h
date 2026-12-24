@@ -99,32 +99,42 @@ namespace SMSpp_di_unipi_it
  *
  * compute() writes every variable of the CSPBlock as an output_var, so that
  * the backend prints its value, and leaves the inactive constraints out; it
- * reads from the output the last complete assignment (for "solve
- * minimize" the backend prints the improving ones, the last being the best),
- * sets the status to kOK if a solution is found and proven optimal,
- * kLowPrecision if a solution is found but the backend could not prove it
- * optimal (a soft constraint, which the backend enforces as a hard one),
- * kStopTime if the time limit dblMaxTime is reached first, kCutOff if a
- * cutoff stops it (see below), kInfeasible if the backend reports
- * =====UNSATISFIABLE===== with no cutoff and all the constraints hard, and
- * kError if it fails for any other reason or cannot be run. After kOK,
- * kLowPrecision, kStopTime and kCutOff get_solution() is the assignment
- * found, if any, one value per variable, which is_feasible() of the
- * CSPBlock checks and get_objective_value() evaluates; get_ub() is that
- * value, and get_lb() is a lower bound after kOK (that value with integer
- * costs, see below), +INF after kInfeasible, the bound that the backend
- * proves after kStopTime (see below), -INF otherwise. The times from the
- * start of the backend to its first and to its last assignment are
- * get_first_solution_time() and get_last_solution_time().
+ * reads from the output the last complete assignment (for "solve minimize" the
+ * backend prints the improving ones, the last being the best), sets the status
+ * to kOK if a solution is found and proven optimal, kLowPrecision if a
+ * solution is found but the backend could not prove it optimal, kStopTime if
+ * the time limit dblMaxTime is reached first, kCutOff if a cutoff stops it
+ * (see below), kInfeasible if the backend reports =====UNSATISFIABLE===== with
+ * no cutoff, i.e., the active hard constraints have no solution, and kError if
+ * it fails for any other reason or cannot be run. After kOK, kLowPrecision,
+ * kStopTime and kCutOff get_solution() is the assignment found, if any, one
+ * value per variable, which is_feasible() of the CSPBlock checks and
+ * get_objective_value() evaluates; get_ub() is that value, and get_lb() is a
+ * lower bound after kOK (that value with integer costs, see below), +INF after
+ * kInfeasible, the bound that the backend proves after kStopTime (see below),
+ * -INF otherwise. The times from the start of the backend to its first and to
+ * its last assignment are get_first_solution_time() and
+ * get_last_solution_time().
  *
  * Costs of the values that are not those of a linear objective in one
  * variable [see CSPBlock::print()] are minimized through an objective that
  * compute() adds to the model, the cost of the value of each variable with
- * costs picked by the position of its value in its universe. Since the
- * backends minimize integers, the costs are multiplied by
+ * costs picked by the position of its value in its universe. An active
+ * soft constraint \f$ T_k \f$ of weight \f$ w_k \f$ is half reified: the
+ * model has a variable csp_b\f$ k \f$, the constraint
+ * csp_b\f$ k \f$ -> \f$ T_k \f$ (with the name of globals.mzn for a
+ * global, a sum for a linear one), and the term \f$ w_k (1 - b_k) \f$ in
+ * the objective, which is then there also for a problem without costs or
+ * with the objective of one variable (whose costs are in it). Since the
+ * backends minimize integers, the costs and the weights are multiplied by
  * \f$ s = \f$ cost_scale() and rounded: the backend minimizes
- * \f$ \sum_i \mathrm{rnd}( s\, c_{i,x_i} ) \f$, where \f$ c_{i,d} \f$ is
- * the cost of the value \f$ d \f$ of the variable \f$ x_i \f$. With
+ * \f$ \sum_i \mathrm{rnd}( s\, c_{i,x_i} ) + \sum_{k \in S}
+ * \mathrm{rnd}( s\, w_k ) (1 - b_k) \f$, where \f$ c_{i,d} \f$ is
+ * the cost of the value \f$ d \f$ of the variable \f$ x_i \f$ and
+ * \f$ S \f$ the active soft constraints. In what follows, a sum over
+ * \f$ i \f$ stands for the whole objective, the weights included as
+ * terms with their own rounding error \f$ | s\, w_k - \mathrm{rnd}( s\,
+ * w_k ) | \f$. With
  * \f$ e_i = \max_d | s\, c_{i,d} - \mathrm{rnd}( s\, c_{i,d} ) | \leq 1/2
  * \f$ the largest rounding error of \f$ x_i \f$ and \f$ \bar{x} \f$ the
  * assignment returned with value \f$ \bar{z} \f$, after kOK
@@ -139,9 +149,9 @@ namespace SMSpp_di_unipi_it
  * \sum_i e_i \geq \sum_i \mathrm{rnd}( s\, c_{i,\bar{x}_i} ) - \sum_i e_i
  * \f$. By the same argument applied to \f$ \bar{x} \f$, the gap
  * \f$ \bar{z} - \f$ get_lb() is at most
- * \f$ 2 \sum_i e_i / s \leq n / s \f$, \f$ n \f$ being the number of the
- * variables, and it is 0 for integer costs, for which \f$ s = 1 \f$ and
- * \f$ e_i = 0 \f$.
+ * \f$ 2 \sum_i e_i / s \leq ( n + |S| ) / s \f$, \f$ n \f$ being the
+ * number of the variables, and it is 0 for integer costs and weights, for
+ * which \f$ s = 1 \f$ and \f$ e_i = 0 \f$.
  *
  * With \f$ E = \sum_i e_i \f$, a finite dblUpCutOff \f$ U \f$ is the
  * constraint \f$ \sum_i \mathrm{rnd}( s\, c_{i,x_i} ) \leq
@@ -160,10 +170,9 @@ namespace SMSpp_di_unipi_it
  *   \mathrm{get\_lb}() = \min\Bigl\{ \frac{\eta - E}{s} \,,\, U
  *     \Bigr\} \;,
  * \f]
- * if all the constraints are hard: \f$ \eta \f$ bounds the rounded
- * objective over the model, whose cutoff removes only the \f$ x \f$ of
- * value at least \f$ U \f$; without the statistic, or with a soft
- * constraint, get_lb() is -INF.
+ * since \f$ \eta \f$ bounds the rounded objective over the model, whose
+ * cutoff removes only the \f$ x \f$ of value at least \f$ U \f$; without
+ * the statistic get_lb() is -INF.
  *
  * The solution is read through get_solution(), one value per variable, as
  * CSPBlock::is_feasible( std::span ) takes it; get_var_solution() also
@@ -194,10 +203,8 @@ namespace SMSpp_di_unipi_it
  * one), the negative table and the element of an offset other than 1, which
  * print() writes as predicates that are not in FlatZinc. The annotations of
  * print() that MiniZinc does not know (universe, group, cost, weight) are
- * removed, the costs of the values being the objective added to the model
- * [see above]. The weight of a soft constraint is thus lost: the backend
- * enforces a soft constraint as a hard one. The hard problems, with their
- * costs, are what it solves exactly. */
+ * removed, the costs of the values and the weights of the soft constraints
+ * being the objective added to the model [see above]. */
 
 class FlatZincCSPSolver : public Solver
 {
@@ -510,6 +517,13 @@ class FlatZincCSPSolver : public Solver
  [[nodiscard]] std::string flatzinc( void ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the MiniZinc expression of the k-th constraint, a soft one, out of its
+ /// data and of its \p line in print(), which can be half reified
+
+ [[nodiscard]] std::string soft_expression( std::size_t k ,
+					    const std::string & line ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// the flags of FlatZinc that the backend is passed [see the class]
 
  [[nodiscard]] std::vector< std::string > backend_flags( bool objective )
@@ -547,9 +561,11 @@ class FlatZincCSPSolver : public Solver
  /// the factor the costs are multiplied by before being rounded
  /** Returns the factor \f$ s \f$ the costs of the values are multiplied by,
   * and then rounded to integers, when flatzinc() writes them as the
-  * objective. With \f$ M = \sum_i \max_d | c_{i,d} | \f$, the sum over the
-  * variables of their largest absolute cost, which bounds the objective,
-  * \f$ s = 1 \f$ if the costs are integers and \f$ M \leq 2^{30} \f$ (the
+  * objective. With \f$ M = \sum_i \max_d | c_{i,d} | + \sum_{k \in S}
+  * w_k \f$, the sum over the variables of their largest absolute cost and
+  * of the weights of the active soft constraints, which bounds the
+  * objective, \f$ s = 1 \f$ if the costs and the weights are integers and
+  * \f$ M \leq 2^{30} \f$ (the
   * width of the integers of the backends), otherwise
   * \f$ s = \min\{ 10^6 , 2^{30} / M \} \f$ (and \f$ s = 1 \f$ if
   * \f$ M = 0 \f$), so that the scaled objective fits in 30 bits and keeps

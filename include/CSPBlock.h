@@ -28,6 +28,7 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <list>
 #include <span>
 #include <string>
 #include <tuple>
@@ -137,7 +138,21 @@ namespace SMSpp_di_unipi_it
  * the universe of a variable v, the rows \f$\sum_{s \in v} y_s = 1\f$ and
  * \f$x_v = \sum_{s \in v} d_s y_s\f$, and the Objective
  * \f$\min \sum_s c_s y_s\f$; otherwise the CSPBlock has no abstract
- * Objective.
+ * Objective. With the indicators, a soft constraint \f$T_k\f$ of weight
+ * \f$w_k\f$ has also a binary ColVariable \f$b_k\f$, the half
+ * reification \f$b_k = 1 \Rightarrow T_k\f$ [see HalfReifiedConstraint]
+ * and the term \f$w_k (1 - b_k)\f$ of the Objective, which is
+ * \f[
+ *   \min \sum_s c_s y_s + \sum_{k \in S} w_k (1 - b_k) \;,
+ * \f]
+ * S being the active soft constraints; the abstract Constraint of
+ * \f$T_k\f$ is enforced if it is active and hard, the half reification
+ * if it is active and soft, each being relaxed otherwise, and the
+ * coefficient of \f$b_k\f$ is \f$-w_k\f$ if it is active and soft, 0
+ * otherwise, the constant of the Objective being the sum of these
+ * \f$w_k\f$. A constraint that has a \f$b_k\f$ keeps it whatever happens
+ * to its weight and its activity, which change the coefficient and the
+ * relaxations only.
  *
  * The current domains are the source of truth, and the box, the fixings of
  * the ColVariable and of the indicators are their *view*, which hides
@@ -167,8 +182,7 @@ namespace SMSpp_di_unipi_it
  * own), or an undo out of order, can leave the view looser than the
  * domain, which stays right. Without the indicators a hole of a domain has no
  * view, the box covering it, and a soft constraint is never enforced in
- * the abstract representation, its weight having no place in the
- * Objective.
+ * the abstract representation, which has no Objective.
  *
  * The variables may be dealt out to groups [see set_variable_groups()],
  * which are what the structure of the CSPBlock is made of [see
@@ -397,11 +411,11 @@ class CSPBlock : public Block
   * f_structure_Configuration of the BlockConfig; if neither is there, the
   * structure is left as it is. The values are those of structure_type, and
   * kDecomposition needs the groups of the variables [see
-  * set_variable_groups()] and no active soft constraint, whose weight would
-  * have no place in the Objective of a sub-Block. With kDecomposition there
+  * set_variable_groups()]. With kDecomposition there
   * is one sub-CSPBlock per group, holding the variables of the group, with
   * their current domains and their costs, and the constraints whose scope
-  * is in the group, with their weights and activity; a constraint whose
+  * is in the group, with their weights and activity (the weight of a soft
+  * one being thus in the Objective of its sub-Block); a constraint whose
   * scope is in more than one group goes to the group having most of its
   * variables, the one of the first such variable of the scope in a tie,
   * whose sub-Block gets a copy of each variable of another group in it,
@@ -453,10 +467,12 @@ class CSPBlock : public Block
   * nullptr, the f_static_variables_Configuration of the BlockConfig, if
   * any) a SimpleConfiguration< int > of value 1, the indicators are built
   * too, one binary ColVariable per slot in the static group "y" [see the
-  * class]; the sub-Block of a structure always have them, and a CSPBlock with
-  * a structure has no Variable of its own, all of them being in the
-  * sub-Block. The method guards against being called twice, as the Block
-  * protocol asks. */
+  * class], and one binary ColVariable \f$b_k\f$ per soft constraint, in the
+  * static group "b", those of the constraints that turn soft later on (or
+  * that are added soft) joining the dynamic group "b+"; the sub-Block of
+  * a structure always have them, and a CSPBlock with a structure has no
+  * Variable of its own, all of them being in the sub-Block. The method
+  * guards against being called twice, as the Block protocol asks. */
 
  void generate_abstract_variables( Configuration * stvv = nullptr ) override;
 
@@ -465,13 +481,18 @@ class CSPBlock : public Block
  /** Builds the abstract representation of the constraints, calling
   * generate_abstract_variables() first if it has not been called. It builds
   * (i) a box OneVarConstraint per variable, holding the min..max of its
-  * current domain, and (ii) one abstract Constraint per active and hard
-  * constraint of the physical catalogue: a kLinear with the kLE or the kEQ
-  * operator is an FRowConstraint over a LinearFunction, the globals and a
-  * kLinear with the kNE operator are the module-local :CSPConstraint [see
-  * CSPGlobalConstraints.h], each reusing is_satisfied() as its verifier. A
-  * soft constraint is not built, since its weight belongs to the objective
-  * [see generate_objective()]. With the indicators, the rows \f$\sum_{s \in
+  * current domain, and (ii) one abstract Constraint per constraint of the
+  * physical catalogue, relaxed unless it is active and hard: a kLinear with
+  * the kLE or the kEQ operator is an FRowConstraint over a LinearFunction,
+  * the globals and a kLinear with the kNE operator are the module-local
+  * :CSPConstraint [see CSPGlobalConstraints.h], each reusing is_satisfied()
+  * as its verifier. Each constraint having a \f$b_k\f$ [see
+  * generate_abstract_variables()] has also its HalfReifiedConstraint, in the
+  * static group "half", relaxed unless it is active and soft. The
+  * constraints added later on [see add_constraints()] have theirs in the
+  * dynamic groups "lin+", "ne+", "alldiff+", "table+", "element+",
+  * "cumulative+" and "half+", by kind, where the dynamic ones have no
+  * linear relaxation. With the indicators, the rows \f$\sum_{s \in
   * v} y_s = 1\f$ and \f$x_v - \sum_{s \in v} d_s y_s = 0\f$ of each
   * variable v are the static groups "onehot" and "channel". With a
   * structure, the sub-Block generate theirs and the father has the rows that
@@ -485,11 +506,13 @@ class CSPBlock : public Block
  /** Without the indicators [see generate_abstract_variables()] this does
   * nothing, the costs of the values and the weights of the soft constraints
   * being only in the physical representation [see get_objective_value()].
-  * With them, it builds the FRealObjective \f$\min \sum_s c_s y_s\f$, the
-  * s-th term being the indicator of the s-th slot; an active soft
-  * constraint, whose weight is not in it, throws exception, and once the
-  * Objective is there the changes that would make one are refused [see
-  * chg_active(), chg_weights() and add_constraints()]. With a structure the
+  * With them, it builds the FRealObjective \f$\min \sum_s c_s y_s +
+  * \sum_{k \in S} w_k (1 - b_k)\f$ of the class, the s-th term being the
+  * indicator of the s-th slot and the terms of the \f$b_k\f$ coming after
+  * those of all the slots, in the order of k; a change of a weight or of an
+  * activity changes their coefficients and the constant [see chg_weights()
+  * and chg_active()], and a soft constraint added later on [see
+  * add_constraints()] adds its term. With a structure the
   * terms are those of the sub-Block, and the Objective of the father has
   * none. */
 
@@ -535,11 +558,31 @@ class CSPBlock : public Block
  [[nodiscard]] ColVariable & indicator( Index s );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns the binary ColVariable b_k of the k-th constraint, if any
+ /** Returns the binary ColVariable \f$b_k\f$ of the k-th constraint [see
+  * the class], nullptr if it has none (e.g., it has always been hard, or
+  * there are no indicators, or the CSPBlock has a structure, its
+  * \f$b_k\f$ being then in a sub-Block). */
+
+ [[nodiscard]] ColVariable * get_soft_indicator( Index k ) const {
+  return( k < v_bk.size() ? v_bk[ k ] : nullptr );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns the HalfReifiedConstraint of the k-th constraint, if any
+ /** Returns the HalfReifiedConstraint \f$b_k = 1 \Rightarrow T_k\f$ of the
+  * k-th constraint [see the class], nullptr if it has none. */
+
+ [[nodiscard]] HalfReifiedConstraint * get_half_reification( Index k )
+  const { return( k < v_hk.size() ? v_hk[ k ] : nullptr ); }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// writes the values in \p a into the abstract Variable
  /** Writes the values in \p a, one per variable, into the abstract
   * representation: the ColVariable of each variable takes its value, and,
   * with the indicators, the indicator of a slot is 1 if its value is the
-  * one of its variable and 0 otherwise. With a structure the values go to
+  * one of its variable and 0 otherwise, and \f$b_k\f$ is 1 if the k-th
+  * constraint is satisfied and 0 otherwise. With a structure the values go to
   * the sub-Block, a copy taking the value of its original. Nothing is done
   * if the abstract Variable have not been generated; an exception is thrown
   * if \p a does not have one value per variable. This is what a Solver
@@ -689,6 +732,11 @@ class CSPBlock : public Block
  [[nodiscard]] bool all_hard( void ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns true if some soft constraint is active
+
+ [[nodiscard]] bool has_soft( void ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// returns 1 for each active constraint and 0 for each inactive one
 
  [[nodiscard]] const v_flag & get_active( void ) const { return( v_active ); }
@@ -753,8 +801,9 @@ class CSPBlock : public Block
   * thrown if the abstract constraints are not generated yet. The two differ
   * from is_feasible( std::span ) only where the physical representation is
   * richer than the abstract one [see the class], i.e., a current domain
-  * with holes without the indicators, which the box widens to its min..max,
-  * and a constraint added after the generation [see add_constraints()]. */
+  * with holes without the indicators, which the box widens to its
+  * min..max, and a soft constraint, whose HalfReifiedConstraint holds if
+  * its \f$b_k\f$ is 0 whatever the values. */
 
  bool is_feasible( bool useabstract = false ,
 		   Configuration * fsbc = nullptr ) override;
@@ -932,13 +981,24 @@ class CSPBlock : public Block
   *   which a branching or a dual may write there, the cost of the slot is
   *   \f$c_s = a_s + \kappa_v d_s\f$, exact since
   *   \f$x_v = \sum_{s \in v} d_s y_s\f$ and
-  *   \f$\sum_{s \in v} y_s = 1\f$.
+  *   \f$\sum_{s \in v} y_s = 1\f$; a rewriting of the coefficient of a
+  *   \f$b_k\f$ with the value it has already [see the class], as a
+  *   LagBFunction does when it writes the whole Objective back, changes
+  *   nothing;
+  *
+  * - the relaxation of the abstract Constraint of an active hard
+  *   constraint or of the HalfReifiedConstraint of an active soft one,
+  *   which makes it inactive by chg_active(), and their enforcement, which
+  *   makes it active; the coefficient of its \f$b_k\f$ and the constant
+  *   of the Objective follow [see the class], by a Modification whose
+  *   concerns_Block() is false.
   *
   * Any other change of an abstract Variable, Constraint or Objective of the
-  * CSPBlock, e.g., of the side of a row, throws std::logic_error, since the
-  * physical representation would lose it; the abstract change has been
-  * made by then, and stays. A Modification issued by the
-  * CSPBlock itself, or by a sub-Block, which has digested it already, goes
+  * CSPBlock, e.g., of the side of a row, of a coefficient of a \f$b_k\f$
+  * other than its own or a fixing of a \f$b_k\f$, throws std::logic_error,
+  * since the physical representation would lose it; the abstract change
+  * has been made by then, and stays. A Modification issued by the CSPBlock
+  * itself, or by a sub-Block, which has digested it already, goes
   * on untouched. With a structure, a fixing of an indicator of a
   * sub-Block, which the sub-Block digests, stays in it: it changes neither
   * the domain of the father nor those of the other sub-Block holding the
@@ -978,11 +1038,12 @@ class CSPBlock : public Block
   * constraints, and it says that the feasible region shrinks if a
   * constraint turns hard and that it grows if one turns soft. An exception
   * is thrown if \p NWeight is shorter than \p rng or a weight is wrong
-  * [see load()], and std::logic_error, nothing changing, if the abstract
-  * Objective is there [see generate_objective()] and an active constraint
-  * would get a finite weight. The abstract Constraint of each of them, if
-  * generated, is relaxed if it turns soft and enforced if it turns hard
-  * and is active, as \p issueAMod says. */
+  * [see load()]. The abstract representation of each of them follows, as
+  * \p issueAMod says [see the class]: its abstract Constraint is relaxed if
+  * it turns soft and enforced if it turns hard and is active, a constraint
+  * turning soft gets its \f$b_k\f$ and its HalfReifiedConstraint if it has
+  * none, and the coefficient of \f$b_k\f$ and the constant of the
+  * Objective take the new weight. */
 
  void chg_weights( MF_dbl_sp NWeight , Range rng = INFRange ,
 		   ModParam issueMod = eNoBlck ,
@@ -1004,12 +1065,13 @@ class CSPBlock : public Block
   * and inactive otherwise. The CSPBlockRngdMod issued has type eChgActive
   * and the Range of the constraints, and it says what does change: the
   * feasible region shrinks (grows) if a hard constraint turns active
-  * (inactive), the objective may go up (down) if a soft one does. If the
-  * abstract Objective is there [see generate_objective()],
-  * std::logic_error is thrown, nothing changing, when a soft constraint
-  * would turn active. The abstract Constraint of each of them, if
-  * generated, is relaxed if it turns inactive and enforced if it turns
-  * active and is hard, as \p issueAMod says. */
+  * (inactive), the objective may go up (down) if a soft one does. The
+  * abstract representation of each of them follows, as \p issueAMod says
+  * [see the class]: its abstract Constraint is relaxed if it turns inactive
+  * and enforced if it turns active and is hard, and for a soft one so is
+  * its HalfReifiedConstraint, the coefficient of \f$b_k\f$ and the
+  * constant of the Objective counting its weight only while it is
+  * active. */
 
  void chg_active( bool active , Range rng = INFRange ,
 		  ModParam issueMod = eNoBlck ,
@@ -1032,15 +1094,17 @@ class CSPBlock : public Block
   * the weights in \p weights, all hard if it is empty [see load()]. The
   * CSPBlockRngdMod issued has type eAddConstraints and the Range of the
   * indices of the new constraints. An exception is thrown, and nothing is
-  * added, if any of them is wrong, and std::logic_error if the abstract
-  * Objective is there [see generate_objective()] and a weight is finite.
-  * A constraint added after generate_abstract_constraints() is not in the
-  * abstract representation, which is then a relaxation of the physical one
-  * [see is_feasible( bool )]. */
+  * added, if any of them is wrong. The abstract representation follows, as
+  * \p issueAMod says: once the abstract Constraint are there, each new
+  * constraint gets its own, in the dynamic group of its kind [see
+  * generate_abstract_constraints()], and a soft one gets also its
+  * \f$b_k\f$ (with the indicators), its HalfReifiedConstraint and its term
+  * of the Objective [see the class]. */
 
  void add_constraints( v_int && kinds , v_v_int && scopes ,
 		       v_v_int && params , v_dbl && weights = {} ,
-		       ModParam issueMod = eNoBlck );
+		       ModParam issueMod = eNoBlck ,
+		       ModParam issueAMod = eNoBlck );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// adds variables after the existing ones
@@ -1057,6 +1121,84 @@ class CSPBlock : public Block
 
  void add_variables( v_v_int && universes , v_int && groups = {} ,
 		     ModParam issueMod = eNoBlck );
+
+/** @} ---------------------------------------------------------------------*/
+
+/*--------------------------------------------------------------------------*/
+/*------------------------- Methods for R3 Blocks --------------------------*/
+/*--------------------------------------------------------------------------*/
+/** @name Methods for R3 Blocks
+ *
+ * The only R3 Block of a CSPBlock is its copy (\p r3bc == nullptr, anything
+ * else throws): a CSPBlock with the same physical representation (the
+ * universes and the current domains, the costs, the groups, the
+ * constraints with their weights and activity, the search) and the same
+ * structure, built anew with the sub-Block having the current domains and
+ * costs of those of this CSPBlock, which may differ from those of the
+ * father [see add_Modification()]. The copy is made before any abstract
+ * representation, and it has the indicators if this CSPBlock has them, so
+ * that its generation gives the same Variable and Constraint in the same
+ * order; what the abstract view of this CSPBlock hides beneath it [see the
+ * class] is not copied, the domain beneath the view of the copy being its
+ * current domain.
+ *  @{ */
+
+ /// returns the copy of the CSPBlock, possibly into \p base
+ /** Returns the copy of this CSPBlock, a new one whose father is \p father
+  * or \p base, which must be a CSPBlock and is emptied first, as load()
+  * does; an exception is thrown if \p r3bc is not nullptr or \p base is
+  * not a CSPBlock. */
+
+ Block * get_R3_Block( Configuration * r3bc = nullptr ,
+		       Block * base = nullptr , Block * father = nullptr )
+  override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// maps back the solution from a copy to this CSPBlock
+ /** Maps back from the copy \p R3B the values of the abstract Variable,
+  * i.e., the ColVariable of the variables, the indicators and the
+  * \f$b_k\f$, each to the one of the same index, and the duals of the
+  * rows, i.e., the boxes, the FRowConstraint of the linear constraints,
+  * the rows of the indicators and, with a structure, those of the father,
+  * the sub-Block mapping theirs. A SimpleConfiguration< int > \p solc (or,
+  * if it is nullptr, the f_solution_Configuration of the BlockConfig) of
+  * value 1 maps the primal solution alone, of value 2 the dual one alone,
+  * and anything else both. An exception is thrown if \p R3B is not a
+  * CSPBlock or \p r3bc is not nullptr, and std::logic_error if the two do
+  * not have the same abstract representation. */
+
+ void map_back_solution( Block * R3B , Configuration * r3bc = nullptr ,
+			 Configuration * solc = nullptr ) override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// maps the solution of this CSPBlock to a copy
+ /** The converse of map_back_solution(). */
+
+ void map_forward_solution( Block * R3B , Configuration * r3bc = nullptr ,
+			    Configuration * solc = nullptr ) override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// maps a Modification of this CSPBlock to a copy
+ /** Maps to the copy \p R3B a CSPBlockMod of this CSPBlock by calling on
+  * the copy the method that issues it, with the current data of this
+  * CSPBlock (e.g., the current domains of the variables of an eChgDomain,
+  * the current activity of the constraints of an eChgActive), and with
+  * \p issuePMod and un_ModBlock( \p issueAMod ) [see
+  * Block::map_forward_Modification()], inside a GroupModification as well;
+  * a Modification of a sub-Block is passed to it as Block does, and an
+  * NBModification copies everything again. Every change of the CSPBlock
+  * issues a CSPBlockMod, so that the abstract Modification, whatever
+  * concerns_Block() says, are not mapped: false is returned for them. Any
+  * other Modification throws std::invalid_argument. The replay of an
+  * eAddValues throws if the copy has the indicators [see add_values()], and
+  * that of an eAddVariables if it has the abstract Variable [see
+  * add_variables()]; this CSPBlock has changed by then, and the two then
+  * differ. */
+
+ bool map_forward_Modification( Block * R3B , c_p_Mod mod ,
+				Configuration * r3bc = nullptr ,
+				ModParam issuePMod = eNoBlck ,
+				ModParam issueAMod = eModBlck ) override;
 
 /** @} ---------------------------------------------------------------------*/
 
@@ -1139,10 +1281,39 @@ class CSPBlock : public Block
  Modification::ModConcern set_active( Index k , bool active );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// relaxes the abstract Constraint of the k-th constraint, if any, unless
- /// it is active and hard, as \p issueAMod says
+ /// makes the abstract representation of the k-th constraint what its
+ /// weight and its activity say [see the class], as \p issueAMod says: it
+ /// builds what is missing (\f$b_k\f$, the abstract Constraint, the
+ /// HalfReifiedConstraint, the term of the Objective), relaxes or enforces
+ /// them and writes the coefficient of \f$b_k\f$; the constant of the
+ /// Objective is left to sync_constant()
 
- void relax_abstract( Index k , ModParam issueAMod );
+ void sync_constraint( Index k , ModParam issueAMod );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes in the abstract Objective, if any, the sum of the weights of
+ /// the active soft constraints having a \f$b_k\f$ as its constant, as
+ /// \p issueAMod says
+
+ void sync_constant( ModParam issueAMod );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the distinct ColVariable of the scope of the k-th constraint, in the
+ /// order of their first appearance
+
+ [[nodiscard]] CSPConstraint::v_var_ptr distinct_scope( Index k );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// makes \p fr the FRowConstraint of the k-th constraint, a kLinear with
+ /// the kLE or the kEQ operator
+
+ void fill_row( FRowConstraint & fr , Index k );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// builds the abstract Constraint of the k-th constraint, added after the
+ /// generation, in the dynamic group of its kind, as \p issueAMod says
+
+ void add_abstract_constraint( Index k , ModParam issueAMod );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// true if the values that \p val gives, the j-th one to the j-th entry
@@ -1150,13 +1321,6 @@ class CSPBlock : public Block
 
  template< class Val >
  [[nodiscard]] bool satisfied( Index k , Val && val ) const;
-
-/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// throws, from \p method, if the k-th constraint would be active and
- /// soft, with \p weight, once the abstract Objective is there
-
- void check_soft( const char * method , Index k , bool active ,
-		  double weight ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// makes the current domain of the i-th variable the domain beneath the
@@ -1261,6 +1425,17 @@ class CSPBlock : public Block
 
  void guts_of_destructor( void );
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// gives this CSPBlock the physical representation of \p from, but the
+ /// structure
+
+ void copy_physical( const CSPBlock & from );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// makes \p pb a copy of this CSPBlock [see get_R3_Block()]
+
+ void copy_into( CSPBlock & pb ) const;
+
 /*---------------------------- PROTECTED FIELDS ----------------------------*/
 
  RaggedArray v_universe;  ///< the universes of the variables, sorted
@@ -1316,6 +1491,10 @@ class CSPBlock : public Block
 
  std::vector< ColVariable > v_y;  ///< the indicators, one binary per slot
 
+ std::vector< ColVariable > v_b;  ///< the b_k of the first soft constraints
+
+ std::list< ColVariable > l_b;  ///< the b_k of the later soft constraints
+
  std::vector< BoxConstraint > v_box;  ///< the min..max bound of each variable
 
  std::vector< FRowConstraint > v_lin;  ///< the kLinear kLE/kEQ constraints
@@ -1336,10 +1515,29 @@ class CSPBlock : public Block
 
  std::vector< FRowConstraint > v_link_c;  ///< the rows tying the sub-Block
 
+ /// the half reifications of the constraints having a b_k at the generation
+ std::vector< HalfReifiedConstraint > v_half;
+
+ // the abstract Constraint of the constraints added after the generation
+
+ std::list< FRowConstraint > l_lin;             ///< kLinear kLE/kEQ ones
+ std::list< NotEqualConstraint > l_ne;          ///< kLinear kNE ones
+ std::list< AllDifferentConstraint > l_alldiff; ///< kAllDifferent ones
+ std::list< TableConstraint > l_table;          ///< kExtension/kConflicts
+ std::list< ElementConstraint > l_element;      ///< kElement ones
+ std::list< CumulativeConstraint > l_cumul;     ///< kCumulative ones
+ std::list< HalfReifiedConstraint > l_half;     ///< half reifications
+
  FRealObjective f_obj;  ///< the costs of the values, with the indicators
 
  /// the abstract Constraint of each constraint, nullptr if it has none
  std::vector< Constraint * > v_cns;
+
+ /// the b_k of each constraint, nullptr if it has none
+ std::vector< ColVariable * > v_bk;
+
+ /// the HalfReifiedConstraint of each constraint, nullptr if it has none
+ std::vector< HalfReifiedConstraint * > v_hk;
 
 /*----------------------- PRIVATE PART OF THE CLASS ------------------------*/
 

@@ -637,11 +637,6 @@ int FlatZincCSPSolver::compute( bool changedvars )
 
  f_status = parse_output( out );
 
- // the backend enforces a soft constraint as a hard one, its weight being an
- // annotation, and ignores the costs of a "solve satisfy": unsatisfiability
- // then proves nothing, and a solution is not proven optimal
- if( ( f_status == kInfeasible ) && ( ! f_csp->all_hard() ) )
-  f_status = kError;
  // under the cutoff, unsatisfiability proves that no solution is below it
  if( ( f_status == kInfeasible ) && f_cutoff ) {
   f_status = kCutOff;
@@ -650,8 +645,9 @@ int FlatZincCSPSolver::compute( bool changedvars )
  if( f_status == kOK ) {
   // the solve item is the last line, "solve [:: <search>] satisfy;" when
   // there is no objective
-  f_complete = f_complete && f_csp->all_hard() &&
-               ( ( ! f_csp->has_costs() ) || ( f_form != 0 ) );
+  f_complete = f_complete &&
+               ( ( ( ! f_csp->has_costs() ) && ( ! f_csp->has_soft() ) ) ||
+		 ( f_form != 0 ) );
   if( ! f_complete )
    f_status = kLowPrecision;
   }
@@ -674,9 +670,9 @@ int FlatZincCSPSolver::compute( bool changedvars )
     f_status = kStopTime;
    }
 
- // the bound that the backend proves, valid if all the constraints are hard
+ // the bound that the backend proves on the objective of the model
  if( ( ( f_status == kStopTime ) || ( f_status == kLowPrecision ) ) &&
-     f_csp->all_hard() && std::isfinite( f_bound ) && f_form ) {
+     std::isfinite( f_bound ) && f_form ) {
   double lb = f_bound;
   if( f_form == 1 )
    lb = ( f_bound - rounding_error() ) / cost_scale();
@@ -775,12 +771,23 @@ std::string FlatZincCSPSolver::flatzinc( void ) const
 				     " :: cost(" , " :: weight(" };
  std::istringstream in( full.str() );
  std::string line;
+ std::size_t k = 0;  // the index of the next constraint
  while( std::getline( in , line ) ) {
-  if( ( line.rfind( "constraint " , 0 ) == 0 ) &&
-      ( line.size() >= inactive.size() ) &&
-      ( line.compare( line.size() - inactive.size() , inactive.size() ,
-		      inactive ) == 0 ) )
-   continue;
+  if( line.rfind( "constraint " , 0 ) == 0 ) {
+   const auto c = k++;
+   if( ( line.size() >= inactive.size() ) &&
+       ( line.compare( line.size() - inactive.size() , inactive.size() ,
+		       inactive ) == 0 ) )
+    continue;
+   // an active soft constraint is half reified by its csp_b<c>, true if it
+   // holds, whose falsity costs its weight in the objective
+   if( ! f_csp->is_hard( c ) ) {
+    out << "var bool: csp_b" << c << ";\n"
+	<< "constraint csp_b" << c << " -> " << soft_expression( c , line )
+	<< ";\n";
+    continue;
+    }
+   }
   for( const char * a : own )
    for( auto pos = line.find( a ) ; pos != std::string::npos ;
 	pos = line.find( a , pos ) ) {
@@ -801,7 +808,8 @@ std::string FlatZincCSPSolver::flatzinc( void ) const
    const bool sat = ( line.size() >= satisfy.size() ) &&
                     ( line.compare( line.size() - satisfy.size() ,
 				    satisfy.size() , satisfy ) == 0 );
-   const bool obj = f_csp->has_costs() && sat;
+   const bool soft = f_csp->has_soft();
+   const bool obj = ( f_csp->has_costs() && sat ) || soft;
    const bool cut = UpCutOff < Inf< double >();
    f_cutoff = false;
    if( obj || cut ) {
@@ -833,6 +841,16 @@ std::string FlatZincCSPSolver::flatzinc( void ) const
 	 << "constraint x" << i << " = csp_u" << i << "[csp_p" << i << "];\n";
      terms << " + csp_c" << i << "[csp_p" << i << "]";
      }
+    // the weight of each active soft constraint, paid if it is violated
+    const auto & w = f_csp->get_weights();
+    for( std::size_t h = 0 ; h < f_csp->get_number_constraints() ; ++h )
+     if( f_csp->is_active( h ) && ( ! f_csp->is_hard( h ) ) ) {
+      const auto r = std::llround( w[ h ] * scale );
+      if( r ) {
+       terms << " + " << r << " * ( 1 - bool2int( csp_b" << h << " ) )";
+       hi += double( r );
+       }
+      }
     out << "var int: csp_obj = 0" << terms.str() << ";\n";
     if( cut ) {
      // ceil( s U + E ) - 1, written only where it cuts something, and no
@@ -844,9 +862,19 @@ std::string FlatZincCSPSolver::flatzinc( void ) const
       f_cutoff = true;
       }
      }
-    if( obj )
-     line.replace( line.size() - satisfy.size() , satisfy.size() ,
-		   "minimize csp_obj;" );
+    // the objective of a "minimize x<v>" or "maximize x<v>" is in the costs,
+    // and so in csp_obj, which is what the weights need
+    if( obj ) {
+     auto pos = line.size() - satisfy.size();
+     if( ! sat ) {
+      const auto mn = line.rfind( " minimize " );
+      const auto mx = line.rfind( " maximize " );
+      pos = ( mn == std::string::npos ? mx :
+	      mx == std::string::npos ? mn : std::max( mn , mx ) );
+      pos = pos == std::string::npos ? line.size() : pos + 1;
+      }
+     line.replace( pos , line.size() - pos , "minimize csp_obj;" );
+     }
     }
 
    // the last assignment, still feasible, as the warm start
@@ -870,6 +898,50 @@ std::string FlatZincCSPSolver::flatzinc( void ) const
 
 /*--------------------------------------------------------------------------*/
 
+std::string FlatZincCSPSolver::soft_expression( std::size_t k ,
+						const std::string & line )
+ const
+{
+ // a linear constraint is written as a sum, which MiniZinc reifies as it
+ // is; the others are the call of print(), the globals with the names of
+ // globals.mzn and the element of offset 1 as that of an offset, all of
+ // which have a reified form
+ const auto s = f_csp->get_scopes()[ k ];
+ const auto p = f_csp->get_parameters()[ k ];
+ std::ostringstream e;
+ switch( f_csp->get_kinds()[ k ] ) {
+  case( CSPBlock::kLinear ): {
+   static const char * const op[] = { " <= " , " = " , " != " };
+   e << "( 0";
+   for( std::size_t j = 0 ; j < s.size() ; ++j )
+    e << ( p[ j ] < 0 ? " - " : " + " ) << std::llabs( p[ j ] ) << " * x"
+      << s[ j ];
+   e << op[ p[ s.size() ] ] << p[ s.size() + 1 ] << " )";
+   return( e.str() );
+   }
+  default: break;
+  }
+ static const std::string head = "constraint ";
+ const auto end = line.find( ") :: " );
+ std::string call = line.substr( head.size() , end + 1 - head.size() );
+ static const std::pair< std::string , std::string > names[] = {
+  { "fzn_all_different_int(" , "all_different(" } ,
+  { "fzn_cumulative(" , "cumulative(" } };
+ for( const auto & [ fzn , mzn ] : names )
+  if( call.rfind( fzn , 0 ) == 0 )
+   call.replace( 0 , fzn.size() , mzn );
+ static const std::string element = "array_var_int_element(";
+ if( call.rfind( element , 0 ) == 0 ) {
+  const auto comma = call.find( ',' );
+  call = "csp_element_offset(" +
+         call.substr( element.size() , comma - element.size() ) + ",1" +
+         call.substr( comma );
+  }
+ return( call );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 double FlatZincCSPSolver::cost_scale( void ) const
 {
  // the sum over the variables of the largest absolute cost, which bounds
@@ -889,6 +961,13 @@ double FlatZincCSPSolver::cost_scale( void ) const
    }
   sum += mx;
   }
+ // and the weights of the active soft constraints
+ const auto & w = f_csp->get_weights();
+ for( std::size_t k = 0 ; k < f_csp->get_number_constraints() ; ++k )
+  if( f_csp->is_active( k ) && ( ! f_csp->is_hard( k ) ) ) {
+   sum += w[ k ];
+   integral = integral && ( w[ k ] == std::round( w[ k ] ) );
+   }
  if( integral && ( sum <= limit ) )
   return( 1 );
  return( sum > 0 ? std::min( 1e6 , limit / sum ) : 1 );
@@ -910,6 +989,12 @@ double FlatZincCSPSolver::rounding_error( void ) const
    }
   slack += err;
   }
+ const auto & w = f_csp->get_weights();
+ for( std::size_t k = 0 ; k < f_csp->get_number_constraints() ; ++k )
+  if( f_csp->is_active( k ) && ( ! f_csp->is_hard( k ) ) ) {
+   const double sw = w[ k ] * scale;
+   slack += std::abs( sw - double( std::llround( sw ) ) );
+   }
  return( slack );
  }
 
@@ -1075,11 +1160,17 @@ int FlatZincCSPSolver::parse_output( const std::string & out )
  for( std::size_t i = 0 ; i < n ; ++i )
   rounded += double( std::llround(
 		       c[ f_csp->value_index( i , v_sol[ i ] ) ] * scale ) );
+ const auto & w = f_csp->get_weights();
+ for( std::size_t k = 0 ; k < f_csp->get_number_constraints() ; ++k )
+  if( f_csp->is_active( k ) && ( ! f_csp->is_hard( k ) ) &&
+      ( ! f_csp->is_satisfied( k , v_sol ) ) )
+   rounded += double( std::llround( w[ k ] * scale ) );
  f_lb = std::min( f_value , ( rounded - rounding_error() ) / scale );
 
- // a solution of a problem with no costs and only hard constraints is
+ // a solution of a problem with no costs and no active soft constraint is
  // optimal, whether the backend proves the search complete or not
- f_complete = optimal || ( ( ! f_csp->has_costs() ) && f_csp->all_hard() );
+ f_complete = optimal ||
+              ( ( ! f_csp->has_costs() ) && ( ! f_csp->has_soft() ) );
  return( kOK );
  }
 
