@@ -93,7 +93,10 @@ follows is about building the module yourself.
   is linked with its graphical interface, and on a system with no graphics
   it needs the libraries of OpenGL, EGL and X11 (on Ubuntu, `libgl1 libegl1
   libxkbcommon0 libfontconfig1 libx11-6 libglib2.0-0 libdbus-1-3`), which
-  the script installs with `--system`.
+  the script installs with `--system`, by the package manager of the
+  toolchain of `--toolchain` (a record of `toolchains.tsv` of the umbrella)
+  and as the record `minizinc-bundle` of `packages.tsv` of the umbrella
+  says.
 
 ### Build and install with CMake
 

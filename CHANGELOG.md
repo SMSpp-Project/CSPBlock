@@ -130,6 +130,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `test/FlatZincCfg.txt`), with its time limit as an override, and so do
   the suite `tests/CSPBlock` and the tool `cspblock_solver` of the umbrella
 
+- `tools/install_flatzinc_backends.sh` and `.ps1` take `--toolchain`
+  (`-Toolchain`), the toolchain of `toolchains.tsv` of the umbrella that
+  `INSTALL.sh` and `INSTALL.ps1` give them (by default the one of the
+  system), whose package manager installs the libraries of the bundle on
+  Linux and the cask `minizincide` on macOS (the record `minizinc-bundle`
+  of `packages.tsv` of the umbrella), in place of the calls to apt and
+  Homebrew of the script; `.ps1` refuses an argument that is none of its
+  parameters, which it took by position
+
 - `tools/install_flatzinc_backends.sh` and `.ps1` take the latest MiniZinc at
   run time, and the fallback of its record of `deps.tsv` of the umbrella when
   the latest cannot be read, in place of the version 2.8.5 written in them,
