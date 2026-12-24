@@ -179,6 +179,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   given the BlockConfig of its original by `BranchAndXSolver`); before, it
   built them anew, and threw after the generation
 
+- `tools/install_flatzinc_backends.sh`, in a shell of MSYS2 (the toolchains
+  `ucrt64` and `clang64` of the umbrella), runs
+  `tools/install_flatzinc_backends.ps1` in its place, which installs the
+  MiniZinc bundle of Windows, and writes the paths of its env-file in the
+  mixed form of Windows (`C:/...`)
+
 - the ComputeConfig of the backend of `FlatZincCSPSolver` is one file,
   `config/FlatZincCfg.txt`, with no time limit, installed in the data of
   the module; the unit test reads it from there (in place of its copy
