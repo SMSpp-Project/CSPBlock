@@ -2640,6 +2640,112 @@ static void test_copy( void )
  assert( same( *qc , q ) &&
 	 ( qc->get_costs()[ qc->value_index( 2 , 1 ) ] == 9 ) &&
 	 ( qc->get_costs()[ qc->value_index( 2 , 5 ) ] == 3 ) );
+
+ // the b_k and the half reifications of a late replay: those of the
+ // constraints that have been soft, in the order they turned soft, also when
+ // the current weights say otherwise; a Solution of the copy written into the
+ // original gives each b_k its own value, position by position
+ const auto lin = []( int a0 , int a1 , int b ) {
+  return( v_int{ a0 , a1 , CSPBlock::kLE , b } ); };
+ const auto twins = [ & ]( CSPBlock & o , CSPBlock & c , const v_int & ao ,
+			   const v_int & ac ) {
+  for( Block::Index k = 0 ; k < o.get_number_constraints() ; ++k ) {
+   assert( ( ! o.get_soft_indicator( k ) ) ==
+	   ( ! c.get_soft_indicator( k ) ) );
+   assert( ( ! o.get_half_reification( k ) ) ==
+	   ( ! c.get_half_reification( k ) ) );
+   }
+  c.set_abstract_solution( ac );
+  o.set_abstract_solution( ao );
+  std::unique_ptr< Solution > sol( c.get_Solution( nullptr , false ) );
+  sol->write( & o );
+  for( Block::Index k = 0 ; k < o.get_number_constraints() ; ++k )
+   if( auto bk = o.get_soft_indicator( k ) )
+    assert( bk->get_value() == c.get_soft_indicator( k )->get_value() );
+  o.map_back_solution( & c );  // the same sizes, or it throws
+  };
+ const auto generate = []( CSPBlock & blk ) {
+  apply_config( blk , "BPar-I.txt" );
+  blk.generate_abstract_variables();
+  blk.generate_abstract_constraints();
+  blk.generate_objective();
+  };
+ const auto replay = []( CSPBlock & o , CSPBlock & c , FakeSolver & f ) {
+  f.lock_Modification_list();
+  for( auto & mod : f.get_Modification_list() )
+   o.map_forward_Modification( & c , mod.get() );
+  f.get_Modification_list().clear();
+  f.unlock_Modification_list();
+  };
+ const double inf = Inf< double >();
+ {
+  // (A) constraint 0 soft and then hard again; (B) constraint 3 added
+  // hard, then 1 and 3 made soft, the last two in a GroupModification: the
+  // dynamic b_k are b_0, b_1, b_3 in the original, and in the copy
+  CSPBlock r;
+  r.load( { let , let , let } , { CSPBlock::kLinear , CSPBlock::kLinear ,
+				  CSPBlock::kLinear } ,
+	  { { 0 , 1 } , { 1 , 2 } , { 0 , 2 } } ,
+	  { lin( 1 , -1 , 0 ) , lin( 1 , -1 , 0 ) , lin( 1 , -1 , 1 ) } );
+  generate( r );
+  std::unique_ptr< CSPBlock > rc( static_cast< CSPBlock * >(
+						 r.get_R3_Block() ) );
+  generate( *rc );
+  FakeSolver fr;
+  r.register_Solver( & fr );
+  std::vector< double > w = { 5 };
+  r.chg_weights( w , Block::Subset{ 0 } );
+  w = { inf };
+  r.chg_weights( w , Block::Subset{ 0 } );
+  r.add_constraints( { CSPBlock::kLinear } , { { 0 , 1 } } ,
+		     { lin( 1 , 1 , 4 ) } , { inf } );
+  {
+   const auto ch = r.open_channel();
+   const auto par = Observer::make_par( eModBlck , ch );
+   w = { 2 };
+   r.chg_weights( w , Block::Subset{ 1 } , true , par );
+   w = { 3 };
+   r.chg_weights( w , Block::Subset{ 3 } , true , par );
+   r.close_channel( ch );
+   }
+  replay( r , *rc , fr );
+  r.unregister_Solver( & fr );
+  assert( r.get_soft_indicator( 0 ) && r.is_hard( 0 ) );
+  // b_1 = 0 and b_3 = 1 in the copy at ( 1 , 3 , 2 ), both 1 in the
+  // original at ( 3 , 1 , 3 ): swapped positions would give them swapped
+  twins( r , *rc , v_int{ 3 , 1 , 3 } , v_int{ 1 , 3 , 2 } );
+  assert( ( r.get_soft_indicator( 1 )->get_value() == 0 ) &&
+	  ( r.get_soft_indicator( 3 )->get_value() == 1 ) );
+  }
+ {
+  // a copy that generates after the replay, as the original is then: the
+  // constraints 2 and then 0 made soft, 1 made soft and hard again
+  CSPBlock r;
+  r.load( { let , let , let } , { CSPBlock::kLinear , CSPBlock::kLinear ,
+				  CSPBlock::kLinear } ,
+	  { { 0 , 1 } , { 1 , 2 } , { 0 , 2 } } ,
+	  { lin( 1 , -1 , 0 ) , lin( 1 , -1 , 0 ) , lin( 1 , -1 , 1 ) } );
+  generate( r );
+  std::unique_ptr< CSPBlock > rc( static_cast< CSPBlock * >(
+						 r.get_R3_Block() ) );
+  FakeSolver fr;
+  r.register_Solver( & fr );
+  std::vector< double > w = { 2 };
+  r.chg_weights( w , Block::Subset{ 2 } );
+  r.chg_weights( w , Block::Subset{ 0 } );
+  r.chg_weights( w , Block::Subset{ 1 } );
+  w = { inf };
+  r.chg_weights( w , Block::Subset{ 1 } );
+  replay( r , *rc , fr );
+  r.unregister_Solver( & fr );
+  generate( *rc );
+  // b+ is b_2, b_0, b_1 in both: at ( 3 , 3 , 1 ) b_2 = 0, b_0 = 1 and
+  // b_1 = 0 in the copy, at ( 1 , 2 , 3 ) all 1 in the original
+  twins( r , *rc , v_int{ 1 , 2 , 3 } , v_int{ 3 , 3 , 1 } );
+  assert( ( r.get_soft_indicator( 2 )->get_value() == 0 ) &&
+	  ( r.get_soft_indicator( 0 )->get_value() == 1 ) &&
+	  ( r.get_soft_indicator( 1 )->get_value() == 0 ) );
+  }
  }
 
 /*--------------------------------------------------------------------------*/

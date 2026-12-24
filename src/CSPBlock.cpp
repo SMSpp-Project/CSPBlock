@@ -3476,8 +3476,9 @@ void CSPBlock::sync_constraint( Index k , ModParam issueAMod )
  const bool soft = ! is_hard( k );
  const bool on = v_active[ k ];
 
- // b_k, which the constraint keeps once it has it
- if( f_indicators && soft && ( ! v_bk[ k ] ) ) {
+ // b_k, which the constraint keeps once it has it, unless a replay on a
+ // copy gives them in the order of its original [see adopt_order()]
+ if( f_indicators && soft && ( ! v_bk[ k ] ) && ( ! f_no_new_b ) ) {
   std::list< ColVariable > nb( 1 );
   nb.front().set_type( ColVariable::kBinary , eNoBlck );
   v_bk[ k ] = & nb.front();
@@ -3487,7 +3488,7 @@ void CSPBlock::sync_constraint( Index k , ModParam issueAMod )
  if( AR & HasCns ) {
   if( ! v_cns[ k ] )  // a constraint added after the generation
    add_abstract_constraint( k , par );
-  if( v_bk[ k ] && ( ! v_hk[ k ] ) )
+  if( v_bk[ k ] && ( ! v_hk[ k ] ) && ( ! f_no_new_b ) )
    add_half( k , par );
   // the Constraint enforced if active and hard, the half reification if
   // active and soft
@@ -3860,6 +3861,62 @@ CSPBlock::ARPlan CSPBlock::plan( void ) const
 
 /*--------------------------------------------------------------------------*/
 
+void CSPBlock::refresh_plan( const CSPBlock & orig )
+{
+ if( ! ( AR & HasVar ) )
+  f_plan = orig.plan();
+ if( v_Block.size() == orig.v_Block.size() )
+  for( Index g = 0 ; g < v_Block.size() ; ++g )
+   group_Block( g ).refresh_plan( orig.group_Block( g ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CSPBlock::adopt_order( const CSPBlock & orig , ModParam issueAMod )
+{
+ if( ( f_structure != kNoStructure ) || ( ! ( AR & HasVar ) ) ||
+     ( ! f_indicators ) || ( ! not_dry_run( issueAMod ) ) )
+  return;
+ const auto par = un_ModBlock( issueAMod );
+ const Index m = get_number_constraints();
+
+ std::map< const ColVariable * , Index > who;
+ for( Index k = 0 ; k < orig.v_bk.size() ; ++k )
+  if( orig.v_bk[ k ] )
+   who[ orig.v_bk[ k ] ] = k;
+
+ // the b_k it misses, in the order of the dynamic group of the original
+ Subset touched;
+ for( const auto & b : orig.l_b ) {
+  const auto k = who.at( & b );
+  if( ( k >= m ) || v_bk[ k ] )
+   continue;
+  std::list< ColVariable > nb( 1 );
+  nb.front().set_type( ColVariable::kBinary , eNoBlck );
+  v_bk[ k ] = & nb.front();
+  add_dynamic_variables( l_b , nb , par );
+  touched.push_back( k );
+  }
+
+ // then the half reifications, in the same way
+ if( AR & HasCns )
+  for( const auto & h : orig.l_half ) {
+   const auto k = h.get_constraint_index();
+   if( ( k >= m ) || ( ! v_bk[ k ] ) || v_hk[ k ] )
+    continue;
+   add_half( k , par );
+   touched.push_back( k );
+   }
+
+ // their relaxation and their term as the constraints are now
+ for( auto k : touched )
+  sync_constraint( k , issueAMod );
+ if( ! touched.empty() )
+  sync_constant( issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 Block * CSPBlock::get_R3_Block( Configuration * r3bc , Block * base ,
 				Block * father )
 {
@@ -3995,6 +4052,10 @@ bool CSPBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
  if( ( ! pb ) || r3bc )
   throw( std::invalid_argument( _prfx + "R3B is not the copy" ) );
 
+ // a copy that has not generated its abstract representation yet will
+ // generate it as this CSPBlock has it now
+ pb->refresh_plan( *this );
+
  // a GroupModification, whose sub-Modification are mapped one by one in
  // the channels nested into those given
  if( auto gmod = dynamic_cast< const GroupModification * >( mod ) ) {
@@ -4017,11 +4078,11 @@ bool CSPBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
 
  if( dynamic_cast< const NBModification * >( mod ) ) {  // everything again
   // the abstract representation of the copy is gone, and its Solver are
-  // told by an NBModification of it, in the default channel as the Block
-  // protocol asks [see Block::deserialize()]
+  // told by an NBModification of it, as issuePMod says
   copy_into( *pb );
-  if( pb->anyone_there() )
-   pb->add_Modification( std::make_shared< NBModification >( pb ) );
+  if( pb->issue_pmod( issuePMod ) )
+   pb->add_Modification( std::make_shared< NBModification >( pb ) ,
+			 par2chnl( issuePMod ) );
   return( true );
   }
 
@@ -4088,6 +4149,17 @@ bool CSPBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
   pb->chg_active( true , std::move( on ) , true , aPM , aAM );
   pb->chg_active( false , std::move( off ) , true , aPM , aAM );
   };
+
+ // the b_k and the half reifications that this CSPBlock has in the dynamic
+ // groups are those of the constraints that have ever been soft, in the
+ // order they turned soft, which the current weights of a late replay do
+ // not tell: the copy makes none of them during the replay, and takes
+ // those it misses afterwards, in the order of this CSPBlock
+ struct NoNewB {
+  CSPBlock * b;
+  ~NoNewB() { b->f_no_new_b = false; }
+  } guard{ pb };
+ pb->f_no_new_b = bool( AR & HasVar );
 
  switch( cmod->type() ) {
   case( CSPBlockMod::eChgDomain ):
@@ -4158,6 +4230,10 @@ bool CSPBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
    throw( std::invalid_argument( _prfx + "unknown CSPBlockMod type " +
 				 std::to_string( cmod->type() ) ) );
   }
+
+ pb->f_no_new_b = false;
+ if( AR & HasVar )
+  pb->adopt_order( *this , aAM );
  return( true );
  }
 

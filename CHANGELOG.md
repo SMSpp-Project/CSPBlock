@@ -35,12 +35,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their own data; `map_back_solution()` and `map_forward_solution()` map
   the values of the abstract Variable and the duals of the rows by
   position, the copy generating each part of its abstract representation in
-  the group and in the position it has in the original (the dynamic groups
-  of the constraints turned soft or added after the generation included),
-  and `map_forward_Modification()` replays each `CSPBlockMod` on the copy
-  with the current data, each value found by its variable and itself also
-  when the replay comes after an add of values, and an `NBModification` of
-  the copy after a copy made again, so that `LagrangianDualSolver` with
+  the group and in the position it has in the original when the copy
+  generates (the dynamic groups of the constraints turned soft or added
+  after the generation included), and `map_forward_Modification()`
+  replays each `CSPBlockMod` on the copy with the current data, each value
+  found by its variable and itself also when the replay comes after an add
+  of values, the copy then taking the dynamic b_k and half reifications of
+  the original that it misses in their order (`adopt_order()`), and an
+  `NBModification` of the copy, as `issuePMod` says, after a copy made
+  again, so that `LagrangianDualSolver` with
   `int_LDSlv_iBCopy` 1 and the parallel `BranchAndXSolver` can use it
 
 - the soft n queens in `test/battery.cpp`, a positive table of the

@@ -1142,11 +1142,17 @@ class CSPBlock : public Block
  * representation, and it has the indicators if this CSPBlock has them; if
  * this CSPBlock has generated its abstract representation, the copy
  * generates its own with each part in the same group and in the same
- * position, the \f$b_k\f$, the abstract Constraint and the
- * HalfReifiedConstraint that this CSPBlock has in a dynamic group (of a
- * constraint that has turned soft or has been added after the generation)
- * included, so that the abstract Variable and Constraint of the two
- * correspond by group and by position [see map_back_solution()]. What the
+ * position, as this CSPBlock has it when the copy generates (the plan of
+ * the copy is taken again at each mapped Modification until then): the
+ * \f$b_k\f$ and the HalfReifiedConstraint of the constraints that have
+ * turned soft, or have been added, after the generation, which stay in the
+ * dynamic groups "b+" and "half+" in the order they came even when the
+ * constraint is hard again, and the abstract Constraint of the constraints
+ * added after it, in the dynamic group of their kind. Once both have
+ * generated, the replay of the changes keeps it so [see
+ * map_forward_Modification()]; hence the abstract Variable and Constraint
+ * of the two correspond by group and by position, and a Solution of one is
+ * one of the other [see map_back_solution()]. What the
  * abstract view of this CSPBlock hides beneath it [see the class] is not
  * copied, the domain beneath the view of the copy being its current
  * domain.
@@ -1202,14 +1208,18 @@ class CSPBlock : public Block
   * Block::map_forward_Modification()], inside a GroupModification as well; a
   * Modification of a sub-Block is passed to it as Block does, and an
   * NBModification copies everything again, issuing an NBModification of the
-  * copy, whose abstract representation has gone, if anyone is there. Every
-  * change of the CSPBlock issues a CSPBlockMod, so that the abstract
-  * Modification, whatever concerns_Block() says, are not mapped: false is
-  * returned for them. Any other Modification throws std::invalid_argument.
-  * The replay of an eAddValues throws if the copy has the indicators [see
-  * add_values()], and that of an eAddVariables if it has the abstract
-  * Variable [see add_variables()]; this CSPBlock has changed by then, and
-  * the two then differ. */
+  * copy, whose abstract representation has gone, as \p issuePMod says. The
+  * replay makes no new \f$b_k\f$ nor HalfReifiedConstraint out of the
+  * current weights, which do not tell which constraints have been soft and
+  * in which order: after it, the copy takes those that this CSPBlock has and
+  * it has not, in their order [see adopt_order()]. Every change of the
+  * CSPBlock issues a CSPBlockMod, so that the abstract Modification,
+  * whatever concerns_Block() says, are not mapped: false is returned for
+  * them. Any other Modification throws std::invalid_argument. The replay of
+  * an eAddValues throws if the copy has the indicators [see add_values()],
+  * and that of an eAddVariables if it has the abstract Variable [see
+  * add_variables()]; this CSPBlock has changed by then, and the two then
+  * differ. */
 
  bool map_forward_Modification( Block * R3B , c_p_Mod mod ,
 				Configuration * r3bc = nullptr ,
@@ -1492,6 +1502,25 @@ class CSPBlock : public Block
  [[nodiscard]] ARPlan plan( void ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// takes the plan of \p orig, its original, if this copy has not
+ /// generated its abstract Variable yet, and so do the sub-Block
+
+ void refresh_plan( const CSPBlock & orig );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// gives this copy the dynamic \f$b_k\f$ and half reifications of \p orig
+ /** Gives this copy, as \p issueAMod says, the \f$b_k\f$ and the
+  * HalfReifiedConstraint that \p orig, its original, has in the dynamic
+  * groups "b+" and "half+" and this one does not, in the order of \p orig,
+  * those of the constraints that are hard now included, each relaxed and
+  * with its term in the Objective as its constraint is now. The replay of a
+  * Modification on the copy makes none of them [see f_no_new_b], since the
+  * current weights it reads do not tell which constraints have been soft
+  * and in which order [see map_forward_Modification()]. */
+
+ void adopt_order( const CSPBlock & orig , ModParam issueAMod );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// builds the HalfReifiedConstraint of the k-th constraint, which has its
  /// \f$b_k\f$, in the dynamic group "half+", as \p issueAMod says
 
@@ -1605,6 +1634,10 @@ class CSPBlock : public Block
 
  /// the plan that a copy generates its abstract representation by
  ARPlan f_plan;
+
+ /// true while a replay on a copy is under way, which makes no new b_k nor
+ /// half reification [see adopt_order()]
+ bool f_no_new_b = false;
 
 /*----------------------- PRIVATE PART OF THE CLASS ------------------------*/
 
