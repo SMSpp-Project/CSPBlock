@@ -434,9 +434,12 @@ class CSPBlock : public Block
   *
   * The structure can be changed as long as the abstract representation has
   * not been generated, the sub-Block being thrown away and built anew; after
-  * that it throws exception. With a structure, the costs of the values can
-  * be changed [see chg_costs()], which is brought into the sub-Block, while
-  * the other changes of the physical representation throw exception. */
+  * that it throws exception. Asking for the structure that the CSPBlock has
+  * already changes nothing, so that the sub-Block keep their data (e.g., a
+  * copy given the BlockConfig of its original [see get_R3_Block()]). With a
+  * structure, the costs of the values can be changed [see chg_costs()],
+  * which is brought into the sub-Block, while the other changes of the
+  * physical representation throw exception. */
 
  void set_structure( Configuration * strc = nullptr ) override;
 
@@ -1136,11 +1139,17 @@ class CSPBlock : public Block
  * structure, built anew with the sub-Block having the current domains and
  * costs of those of this CSPBlock, which may differ from those of the
  * father [see add_Modification()]. The copy is made before any abstract
- * representation, and it has the indicators if this CSPBlock has them, so
- * that its generation gives the same Variable and Constraint in the same
- * order; what the abstract view of this CSPBlock hides beneath it [see the
- * class] is not copied, the domain beneath the view of the copy being its
- * current domain.
+ * representation, and it has the indicators if this CSPBlock has them; if
+ * this CSPBlock has generated its abstract representation, the copy
+ * generates its own with each part in the same group and in the same
+ * position, the \f$b_k\f$, the abstract Constraint and the
+ * HalfReifiedConstraint that this CSPBlock has in a dynamic group (of a
+ * constraint that has turned soft or has been added after the generation)
+ * included, so that the abstract Variable and Constraint of the two
+ * correspond by group and by position [see map_back_solution()]. What the
+ * abstract view of this CSPBlock hides beneath it [see the class] is not
+ * copied, the domain beneath the view of the copy being its current
+ * domain.
  *  @{ */
 
  /// returns the copy of the CSPBlock, possibly into \p base
@@ -1182,18 +1191,25 @@ class CSPBlock : public Block
  /** Maps to the copy \p R3B a CSPBlockMod of this CSPBlock by calling on
   * the copy the method that issues it, with the current data of this
   * CSPBlock (e.g., the current domains of the variables of an eChgDomain,
-  * the current activity of the constraints of an eChgActive), and with
-  * \p issuePMod and un_ModBlock( \p issueAMod ) [see
-  * Block::map_forward_Modification()], inside a GroupModification as well;
-  * a Modification of a sub-Block is passed to it as Block does, and an
-  * NBModification copies everything again. Every change of the CSPBlock
-  * issues a CSPBlockMod, so that the abstract Modification, whatever
-  * concerns_Block() says, are not mapped: false is returned for them. Any
-  * other Modification throws std::invalid_argument. The replay of an
-  * eAddValues throws if the copy has the indicators [see add_values()], and
-  * that of an eAddVariables if it has the abstract Variable [see
-  * add_variables()]; this CSPBlock has changed by then, and the two then
-  * differ. */
+  * the current activity of the constraints of an eChgActive), each value
+  * found in the copy by its variable and itself, since the replay may come
+  * after later changes (e.g., an R3BSolver maps the Modification at its
+  * compute()) and an eAddValues not yet replayed shifts the slots; a value
+  * that the copy has not yet is left to the replay of that eAddValues, which
+  * also gives the copy the costs of all the values, those of a CSPBlockMod
+  * by slot queued before it [see add_values()] included; and with \p
+  * issuePMod and un_ModBlock( \p issueAMod ) [see
+  * Block::map_forward_Modification()], inside a GroupModification as well; a
+  * Modification of a sub-Block is passed to it as Block does, and an
+  * NBModification copies everything again, issuing an NBModification of the
+  * copy, whose abstract representation has gone, if anyone is there. Every
+  * change of the CSPBlock issues a CSPBlockMod, so that the abstract
+  * Modification, whatever concerns_Block() says, are not mapped: false is
+  * returned for them. Any other Modification throws std::invalid_argument.
+  * The replay of an eAddValues throws if the copy has the indicators [see
+  * add_values()], and that of an eAddVariables if it has the abstract
+  * Variable [see add_variables()]; this CSPBlock has changed by then, and
+  * the two then differ. */
 
  bool map_forward_Modification( Block * R3B , c_p_Mod mod ,
 				Configuration * r3bc = nullptr ,
@@ -1436,6 +1452,51 @@ class CSPBlock : public Block
 
  void copy_into( CSPBlock & pb ) const;
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes the solution of the copy \p from in this CSPBlock
+ /** Writes in this CSPBlock the solution of \p from, its copy or its
+  * original, by the index of each abstract Variable and Constraint, and in
+  * each sub-Block that of the sub-Block of \p from: the primal values if
+  * w & 1, the duals of the rows if w & 2. Throws std::logic_error, with
+  * the name of \p method, if the two abstract representations differ in
+  * size. */
+
+ void copy_solution( const CSPBlock & from , int w , const char * method );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// where the generated abstract representation has its parts
+ /** Which constraints have their \f$b_k\f$ in the static group "b" and
+  * which, in order, in the dynamic group "b+"; how many constraints have
+  * their abstract Constraint in the static groups, the others being in the
+  * dynamic ones (Inf< Index >() if the abstract Constraint have not been
+  * generated); which have their HalfReifiedConstraint in the static group
+  * "half" and which, in order, in the dynamic group "half+". A copy
+  * generates its abstract representation as the plan of its original says
+  * [see get_R3_Block()]. */
+
+ struct ARPlan {
+  bool set = false;  ///< whether there is a plan at all
+  Subset b;          ///< the constraints with a static b_k
+  Subset b_dyn;      ///< those with a dynamic b_k, in order
+  Index m_static = 0;  ///< the constraints with a static Constraint
+  Subset h;          ///< the constraints with a static half reification
+  Subset h_dyn;      ///< those with a dynamic one, in order
+  };
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// returns the plan of the abstract representation of this CSPBlock
+ /** Returns where the abstract representation of this CSPBlock, which has
+  * no structure, has its parts [see ARPlan]; an empty plan if the abstract
+  * Variable have not been generated. */
+
+ [[nodiscard]] ARPlan plan( void ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// builds the HalfReifiedConstraint of the k-th constraint, which has its
+ /// \f$b_k\f$, in the dynamic group "half+", as \p issueAMod says
+
+ void add_half( Index k , ModParam issueAMod );
+
 /*---------------------------- PROTECTED FIELDS ----------------------------*/
 
  RaggedArray v_universe;  ///< the universes of the variables, sorted
@@ -1538,6 +1599,12 @@ class CSPBlock : public Block
 
  /// the HalfReifiedConstraint of each constraint, nullptr if it has none
  std::vector< HalfReifiedConstraint * > v_hk;
+
+ /// the number of constraints with a static abstract Constraint
+ Index f_m_static = 0;
+
+ /// the plan that a copy generates its abstract representation by
+ ARPlan f_plan;
 
 /*----------------------- PRIVATE PART OF THE CLASS ------------------------*/
 

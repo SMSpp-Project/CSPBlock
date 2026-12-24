@@ -1231,6 +1231,8 @@ void CSPBlock::guts_of_destructor( void )
  v_var.clear();
  AR = 0;
  f_indicators = false;
+ f_m_static = 0;
+ f_plan = ARPlan();
  guts_of_reset_structure();
 
  v_universe.clear();
@@ -1448,6 +1450,11 @@ void CSPBlock::set_structure( Configuration * strc )
   throw( std::invalid_argument( "CSPBlock::set_structure: unknown "
 				"structure " + std::to_string( type ) ) );
 
+ // the structure it has already, e.g., that of a copy given the BlockConfig
+ // of its original, is kept with the data of its sub-Block
+ if( type == f_structure )
+  return;
+
  guts_of_set_structure( type );
  }
 
@@ -1625,22 +1632,41 @@ void CSPBlock::generate_abstract_variables( Configuration * stvv )
   }
 
  // the b_k of the soft constraints, those that come later in the dynamic
- // group
+ // group; a copy has them where its original has them [see get_R3_Block()]
  const auto m = get_number_constraints();
  v_bk.assign( m , nullptr );
  if( f_indicators ) {
-  Index nb = 0;
-  for( Index k = 0 ; k < m ; ++k )
-   nb += ! is_hard( k );
-  v_b.resize( nb );
-  nb = 0;
-  for( Index k = 0 ; k < m ; ++k )
-   if( ! is_hard( k ) ) {
-    v_b[ nb ].set_type( ColVariable::kBinary , eNoBlck );
-    v_bk[ k ] = & v_b[ nb++ ];
-    }
+  Subset sb;
+  if( f_plan.set )
+   std::copy_if( f_plan.b.begin() , f_plan.b.end() ,
+		 std::back_inserter( sb ) , [ m ]( auto k ) { return( k < m ); } );
+  else
+   for( Index k = 0 ; k < m ; ++k )
+    if( ! is_hard( k ) )
+     sb.push_back( k );
+  v_b.resize( sb.size() );
+  for( Index j = 0 ; j < sb.size() ; ++j ) {
+   v_b[ j ].set_type( ColVariable::kBinary , eNoBlck );
+   v_bk[ sb[ j ] ] = & v_b[ j ];
+   }
   if( ! v_b.empty() )
    add_static_variable( v_b , "b" );
+  // those of the copy that its original has in the dynamic group, in the
+  // same order, then those of the soft constraints that have none yet
+  Subset db;
+  if( f_plan.set )
+   std::copy_if( f_plan.b_dyn.begin() , f_plan.b_dyn.end() ,
+		 std::back_inserter( db ) , [ m ]( auto k ) { return( k < m ); } );
+  for( Index k = 0 ; k < m ; ++k )
+   if( ( ! is_hard( k ) ) && ( ! v_bk[ k ] ) &&
+       ( std::find( db.begin() , db.end() , k ) == db.end() ) )
+    db.push_back( k );
+  for( auto k : db )
+   if( ! v_bk[ k ] ) {
+    l_b.emplace_back();
+    l_b.back().set_type( ColVariable::kBinary , eNoBlck );
+    v_bk[ k ] = & l_b.back();
+    }
   add_dynamic_variable( l_b , "b+" );
   }
 
@@ -1718,8 +1744,12 @@ void CSPBlock::generate_abstract_constraints( Configuration * stcc )
  // and, for a kLinear, by its operator; a soft or inactive one is relaxed
  // [see the class comment]. Count first, so each vector is resized once and
  // its :Constraint never move
+ // the constraints of a copy that its original has in the dynamic groups
+ // come after, in the same order [see get_R3_Block()]
+ const Index ms = f_plan.set ? std::min( f_plan.m_static , Index( m ) ) : m;
+ f_m_static = ms;
  Index n_lin = 0 , n_ne = 0 , n_ad = 0 , n_tb = 0 , n_el = 0 , n_cu = 0;
- for( Index k = 0 ; k < m ; ++k ) {
+ for( Index k = 0 ; k < ms ; ++k ) {
   switch( v_kind[ k ] ) {
    case( kLinear ): {
     const auto p = get_parameters()[ k ];
@@ -1745,7 +1775,7 @@ void CSPBlock::generate_abstract_constraints( Configuration * stcc )
  // fill the groups; the counters now index into the resized vectors
  Index i_lin = 0 , i_ne = 0 , i_ad = 0 , i_tb = 0 , i_el = 0 , i_cu = 0;
  v_cns.assign( m , nullptr );
- for( Index k = 0 ; k < m ; ++k ) {
+ for( Index k = 0 ; k < ms ; ++k ) {
   switch( v_kind[ k ] ) {
    case( kLinear ): {
     const auto p = get_parameters()[ k ];
@@ -1791,17 +1821,26 @@ void CSPBlock::generate_abstract_constraints( Configuration * stcc )
  // the half reification of each constraint having a b_k, enforced if it is
  // active and soft
  v_hk.assign( m , nullptr );
- v_half.resize( std::count_if( v_bk.begin() , v_bk.end() ,
-			       []( auto b ) { return( b != nullptr ); } ) );
- for( Index k = 0 , h = 0 ; k < m ; ++k )
-  if( v_bk[ k ] ) {
-   auto vars = distinct_scope( k );
-   vars.push_back( v_bk[ k ] );
-   v_half[ h ].set_data( this , k , std::move( vars ) );
-   if( ! ( v_active[ k ] && ( ! is_hard( k ) ) ) )
-    v_half[ h ].relax( true , eNoMod );
-   v_hk[ k ] = & v_half[ h++ ];
-   }
+ Subset sh;
+ if( f_plan.set ) {
+  for( auto k : f_plan.h )
+   if( ( k < m ) && v_bk[ k ] )
+    sh.push_back( k );
+  }
+ else
+  for( Index k = 0 ; k < m ; ++k )
+   if( v_bk[ k ] )
+    sh.push_back( k );
+ v_half.resize( sh.size() );
+ for( Index h = 0 ; h < sh.size() ; ++h ) {
+  const auto k = sh[ h ];
+  auto vars = distinct_scope( k );
+  vars.push_back( v_bk[ k ] );
+  v_half[ h ].set_data( this , k , std::move( vars ) );
+  if( ! ( v_active[ k ] && ( ! is_hard( k ) ) ) )
+   v_half[ h ].relax( true , eNoMod );
+  v_hk[ k ] = & v_half[ h ];
+  }
  if( ! v_half.empty() )    add_static_constraint( v_half , "half" );
 
  // the constraints added later on
@@ -1812,6 +1851,18 @@ void CSPBlock::generate_abstract_constraints( Configuration * stcc )
  add_dynamic_constraint( l_element , "element+" );
  add_dynamic_constraint( l_cumul , "cumulative+" );
  add_dynamic_constraint( l_half , "half+" );
+
+ // those of a copy that its original has there, in the same order, and
+ // the half reifications of the b_k that have none yet
+ for( Index k = ms ; k < m ; ++k )
+  add_abstract_constraint( k , eNoMod );
+ if( f_plan.set )
+  for( auto k : f_plan.h_dyn )
+   if( ( k < m ) && v_bk[ k ] && ( ! v_hk[ k ] ) )
+    add_half( k , eNoMod );
+ for( Index k = 0 ; k < m ; ++k )
+  if( v_bk[ k ] && ( ! v_hk[ k ] ) )
+   add_half( k , eNoMod );
 
  if( f_indicators ) {  // one value per variable, and x is that value
   const auto & start = v_universe.starts();
@@ -3436,16 +3487,8 @@ void CSPBlock::sync_constraint( Index k , ModParam issueAMod )
  if( AR & HasCns ) {
   if( ! v_cns[ k ] )  // a constraint added after the generation
    add_abstract_constraint( k , par );
-  if( v_bk[ k ] && ( ! v_hk[ k ] ) ) {
-   std::list< HalfReifiedConstraint > nh( 1 );
-   auto vars = distinct_scope( k );
-   vars.push_back( v_bk[ k ] );
-   nh.front().set_data( this , k , std::move( vars ) );
-   if( ! ( on && soft ) )
-    nh.front().relax( true , eNoMod );
-   v_hk[ k ] = & nh.front();
-   add_dynamic_constraints( l_half , nh , par );
-   }
+  if( v_bk[ k ] && ( ! v_hk[ k ] ) )
+   add_half( k , par );
   // the Constraint enforced if active and hard, the half reification if
   // active and soft
   if( v_cns[ k ]->is_relaxed() != ( ! ( on && ( ! soft ) ) ) )
@@ -3521,6 +3564,20 @@ void CSPBlock::fill_row( FRowConstraint & fr , Index k )
   fr.set_rhs( double( b ) , eNoBlck );
   }
  fr.set_function( new LinearFunction( std::move( pairs ) ) , eNoBlck );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CSPBlock::add_half( Index k , ModParam issueAMod )
+{
+ std::list< HalfReifiedConstraint > nh( 1 );
+ auto vars = distinct_scope( k );
+ vars.push_back( v_bk[ k ] );
+ nh.front().set_data( this , k , std::move( vars ) );
+ if( ! ( v_active[ k ] && ( ! is_hard( k ) ) ) )
+  nh.front().relax( true , eNoMod );
+ v_hk[ k ] = & nh.front();
+ add_dynamic_constraints( l_half , nh , issueAMod );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3764,14 +3821,41 @@ void CSPBlock::copy_into( CSPBlock & pb ) const
  pb.guts_of_destructor();
  pb.copy_physical( *this );
  pb.f_indicators = f_indicators;
+ pb.f_plan = plan();
  if( f_structure == kNoStructure )
   return;
 
  // the structure built anew, the sub-Block taking the data of these, which
  // their own changes may have made differ from those of the father
  pb.guts_of_set_structure( f_structure );
- for( Index g = 0 ; g < v_Block.size() ; ++g )
+ for( Index g = 0 ; g < v_Block.size() ; ++g ) {
   pb.group_Block( g ).copy_physical( group_Block( g ) );
+  pb.group_Block( g ).f_plan = group_Block( g ).plan();
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+CSPBlock::ARPlan CSPBlock::plan( void ) const
+{
+ ARPlan p;
+ if( ( ! ( AR & HasVar ) ) || ( f_structure != kNoStructure ) )
+  return( p );
+ p.set = true;
+ std::map< const ColVariable * , Index > who;
+ for( Index k = 0 ; k < v_bk.size() ; ++k )
+  if( v_bk[ k ] )
+   who[ v_bk[ k ] ] = k;
+ for( const auto & b : v_b )
+  p.b.push_back( who.at( & b ) );
+ for( const auto & b : l_b )
+  p.b_dyn.push_back( who.at( & b ) );
+ p.m_static = ( AR & HasCns ) ? f_m_static : Inf< Index >();
+ for( const auto & h : v_half )
+  p.h.push_back( h.get_constraint_index() );
+ for( const auto & h : l_half )
+  p.h_dyn.push_back( h.get_constraint_index() );
+ return( p );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3818,60 +3902,69 @@ int what_to_map( Configuration * solc , const BlockConfig * bc )
 
 /*--------------------------------------------------------------------------*/
 
-void CSPBlock::map_back_solution( Block * R3B , Configuration * r3bc ,
-				  Configuration * solc )
+void CSPBlock::copy_solution( const CSPBlock & from , int w ,
+			      const char * method )
 {
- static const std::string _prfx = "CSPBlock::map_back_solution: ";
-
- auto pb = dynamic_cast< CSPBlock * >( R3B );
- if( ( ! pb ) || r3bc )
-  throw( std::invalid_argument( _prfx + "R3B is not the copy" ) );
- if( ( pb->v_Block.size() != v_Block.size() ) ||
-     ( pb->v_var.size() != v_var.size() ) ||
-     ( pb->v_y.size() != v_y.size() ) ||
-     ( pb->v_bk.size() != v_bk.size() ) ||
-     ( pb->v_cns.size() != v_cns.size() ) ||
-     ( pb->v_link_c.size() != v_link_c.size() ) )
+ const std::string _prfx = std::string( "CSPBlock::" ) + method + ": ";
+ if( ( from.v_Block.size() != v_Block.size() ) ||
+     ( from.v_var.size() != v_var.size() ) ||
+     ( from.v_y.size() != v_y.size() ) ||
+     ( from.v_bk.size() != v_bk.size() ) ||
+     ( from.v_cns.size() != v_cns.size() ) ||
+     ( from.v_box.size() != v_box.size() ) ||
+     ( from.v_onehot.size() != v_onehot.size() ) ||
+     ( from.v_channel.size() != v_channel.size() ) ||
+     ( from.v_link_c.size() != v_link_c.size() ) )
   throw( std::logic_error( _prfx + "the two CSPBlock do not have the same "
 			   "abstract representation" ) );
  for( Index k = 0 ; k < v_bk.size() ; ++k )
-  if( ( ! pb->v_bk[ k ] ) != ( ! v_bk[ k ] ) )
+  if( ( ! from.v_bk[ k ] ) != ( ! v_bk[ k ] ) )
    throw( std::logic_error( _prfx + "the two CSPBlock do not have the "
 			    "same abstract representation" ) );
 
- const int w = what_to_map( solc , f_BlockConfig );
-
- // the sub-Block map their own
+ // the sub-Block copy their own, the same part
  for( Index g = 0 ; g < v_Block.size() ; ++g )
-  group_Block( g ).map_back_solution( & pb->group_Block( g ) , nullptr ,
-				      solc );
+  group_Block( g ).copy_solution( from.group_Block( g ) , w , method );
 
  if( w & 1 ) {
   for( Index i = 0 ; i < v_var.size() ; ++i )
-   v_var[ i ].set_value( pb->v_var[ i ].get_value() );
+   v_var[ i ].set_value( from.v_var[ i ].get_value() );
   for( Index s = 0 ; s < v_y.size() ; ++s )
-   v_y[ s ].set_value( pb->v_y[ s ].get_value() );
+   v_y[ s ].set_value( from.v_y[ s ].get_value() );
   for( Index k = 0 ; k < v_bk.size() ; ++k )
    if( v_bk[ k ] )
-    v_bk[ k ]->set_value( pb->v_bk[ k ]->get_value() );
+    v_bk[ k ]->set_value( from.v_bk[ k ]->get_value() );
   }
 
  if( w & 2 ) {
-  const auto dual = []( auto & to , const auto & from ) {
+  const auto dual = []( auto & to , const auto & src ) {
    for( Index r = 0 ; r < to.size() ; ++r )
-    to[ r ].set_dual( from[ r ].get_dual() );
+    to[ r ].set_dual( src[ r ].get_dual() );
    };
-  dual( v_box , pb->v_box );
-  dual( v_onehot , pb->v_onehot );
-  dual( v_channel , pb->v_channel );
-  dual( v_link_c , pb->v_link_c );
+  dual( v_box , from.v_box );
+  dual( v_onehot , from.v_onehot );
+  dual( v_channel , from.v_channel );
+  dual( v_link_c , from.v_link_c );
   for( Index k = 0 ; k < v_cns.size() ; ++k ) {
    const auto r = dynamic_cast< RowConstraint * >( v_cns[ k ] );
-   const auto o = dynamic_cast< const RowConstraint * >( pb->v_cns[ k ] );
+   const auto o = dynamic_cast< const RowConstraint * >( from.v_cns[ k ] );
    if( r && o )
     r->set_dual( o->get_dual() );
    }
   }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CSPBlock::map_back_solution( Block * R3B , Configuration * r3bc ,
+				  Configuration * solc )
+{
+ auto pb = dynamic_cast< CSPBlock * >( R3B );
+ if( ( ! pb ) || r3bc )
+  throw( std::invalid_argument( "CSPBlock::map_back_solution: R3B is not "
+				"the copy" ) );
+ copy_solution( *pb , what_to_map( solc , f_BlockConfig ) ,
+		"map_back_solution" );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3883,9 +3976,10 @@ void CSPBlock::map_forward_solution( Block * R3B , Configuration * r3bc ,
  if( ( ! pb ) || r3bc )
   throw( std::invalid_argument( "CSPBlock::map_forward_solution: R3B is "
 				"not the copy" ) );
-
- // the same as map_back_solution(), the other way round
- pb->map_back_solution( this , nullptr , solc );
+ // what to map is read here, out of the BlockConfig of this CSPBlock if
+ // solc is nullptr, as in map_back_solution()
+ pb->copy_solution( *this , what_to_map( solc , f_BlockConfig ) ,
+		    "map_forward_solution" );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3922,7 +4016,12 @@ bool CSPBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
 					   issueAMod ) );
 
  if( dynamic_cast< const NBModification * >( mod ) ) {  // everything again
+  // the abstract representation of the copy is gone, and its Solver are
+  // told by an NBModification of it, in the default channel as the Block
+  // protocol asks [see Block::deserialize()]
   copy_into( *pb );
+  if( pb->anyone_there() )
+   pb->add_Modification( std::make_shared< NBModification >( pb ) );
   return( true );
   }
 
@@ -3947,15 +4046,40 @@ bool CSPBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
   else
    throw( std::invalid_argument( _prfx + "a CSPBlockMod with no indices" ) );
 
- // the current data of this CSPBlock for them, which the copy takes
+ // the current data of this CSPBlock for them, which the copy takes; a
+ // replay may come late, after later changes (e.g., an R3BSolver maps the
+ // Modification at its compute()), hence a value is found in the copy by
+ // its variable and itself, never by its slot, which an eAddValues of this
+ // CSPBlock not yet replayed shifts, and a value that the copy has not yet
+ // is left to the replay of that eAddValues
  const auto aPM = issuePMod;
  const auto aAM = un_ModBlock( issueAMod );
- const auto domains = [ this ]( const Subset & vars ) {
+ const auto domains = [ this , pb ]( const Subset & vars ) {
   v_v_int d;
   d.reserve( vars.size() );
-  for( auto i : vars )
-   d.push_back( get_domain( i ) );
+  for( auto i : vars ) {
+   d.emplace_back();
+   for( auto v : get_domain( i ) )
+    if( pb->value_index( i , v ) != Inf< Index >() )
+     d.back().push_back( v );
+   }
   return( d );
+  };
+ const auto costs = [ this , pb , aPM , aAM ]( const Subset & slots ) {
+  const auto & val = v_universe.values();
+  Subset ps;
+  v_dbl c;
+  for( auto sl : slots ) {
+   if( sl >= v_costs.size() )
+    continue;
+   const auto pc = pb->value_index( slot_variable( sl ) , val[ sl ] );
+   if( pc == Inf< Index >() )
+    continue;
+   ps.push_back( pc );
+   c.push_back( v_costs[ sl ] );
+   }
+  if( ! ps.empty() )
+   pb->chg_costs( c , std::move( ps ) , false , aPM , aAM );
   };
  const auto activity = [ & ]( const Subset & cns ) {
   Subset on , off;
@@ -3982,23 +4106,16 @@ bool CSPBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
     }
    pb->add_values( Subset( nms ) , std::move( nv ) , aPM , aAM );
    pb->chg_domains( Subset( nms ) , domains( nms ) , true , aPM , aAM );
-   for( auto i : nms )
-    for( auto sl = v_universe.starts()[ i ] ;
-	 sl < v_universe.starts()[ i + 1 ] ; ++sl )
-     slots.push_back( sl );
-   v_dbl c( slots.size() );
-   for( Index j = 0 ; j < slots.size() ; ++j )
-    c[ j ] = v_costs[ slots[ j ] ];
-   pb->chg_costs( c , std::move( slots ) , true , aPM , aAM );
+   // the costs of all the values: a CSPBlockMod by slot queued before this
+   // one has been read with the slots shifted [see add_values()]
+   slots.resize( v_costs.size() );
+   std::iota( slots.begin() , slots.end() , Index( 0 ) );
+   costs( slots );
    break;
    }
-  case( CSPBlockMod::eChgCost ): {
-   v_dbl c( nms.size() );
-   for( Index j = 0 ; j < nms.size() ; ++j )
-    c[ j ] = v_costs[ nms[ j ] ];
-   pb->chg_costs( c , std::move( nms ) , true , aPM , aAM );
+  case( CSPBlockMod::eChgCost ):
+   costs( nms );
    break;
-   }
   case( CSPBlockMod::eChgWeight ): {
    v_dbl w( nms.size() );
    for( Index j = 0 ; j < nms.size() ; ++j )

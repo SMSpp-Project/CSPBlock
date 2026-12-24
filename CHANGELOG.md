@@ -33,9 +33,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Configuration gives a `CSPBlock` with the same physical representation,
   the indicators if it has them and the same structure, the sub-Block with
   their own data; `map_back_solution()` and `map_forward_solution()` map
-  the values of the abstract Variable and the duals of the rows by index,
+  the values of the abstract Variable and the duals of the rows by
+  position, the copy generating each part of its abstract representation in
+  the group and in the position it has in the original (the dynamic groups
+  of the constraints turned soft or added after the generation included),
   and `map_forward_Modification()` replays each `CSPBlockMod` on the copy
-  with the current data, so that `LagrangianDualSolver` with
+  with the current data, each value found by its variable and itself also
+  when the replay comes after an add of values, and an `NBModification` of
+  the copy after a copy made again, so that `LagrangianDualSolver` with
   `int_LDSlv_iBCopy` 1 and the parallel `BranchAndXSolver` can use it
 
 - the soft n queens in `test/battery.cpp`, a positive table of the
@@ -160,6 +165,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instance asks
 
 ### Changed
+
+- `set_structure()` asked for the structure that the `CSPBlock` has already
+  changes nothing, so that the sub-Block keep their data (e.g., a copy
+  given the BlockConfig of its original by `BranchAndXSolver`); before, it
+  built them anew, and threw after the generation
 
 - the ComputeConfig of the backend of `FlatZincCSPSolver` is one file,
   `config/FlatZincCfg.txt`, with no time limit, installed in the data of

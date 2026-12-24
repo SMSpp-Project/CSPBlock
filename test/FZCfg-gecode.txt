@@ -43,6 +43,8 @@ vstrFlatZincArgs 2 --solver org.gecode.gecode  # Gecode
 # pointer to the "extra" Configuration
 *  # [none]
 
+# end of ComputeConfig
+
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - END FZCfg-gecode.txt  - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

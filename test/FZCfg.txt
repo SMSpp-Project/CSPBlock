@@ -45,6 +45,8 @@ dblMaxTime 60  # seconds
 # pointer to the "extra" Configuration
 *  # [none]
 
+# end of ComputeConfig
+
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - END FZCfg.txt - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

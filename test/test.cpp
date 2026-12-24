@@ -2246,7 +2246,10 @@ static void test_structure( void )
  assert( b.get_linking_constraints().size() == 3 + 3 );
  assert( & b.var( 4 ) == & s1.get_abstract_variables()[ 1 ] );
  assert( & b.indicator( 3 ) == & s1.get_indicators()[ 1 ] );
- assert( refuses( [ & ]() { apply_config( b , "BPar-D.txt" ); } ) );
+ // the structure it has already, asked for again, changes nothing
+ apply_config( b , "BPar-D.txt" );
+ assert( ( b.get_nested_Block( 1 ) == & s1 ) &&
+	 ( & b.indicator( 3 ) == & s1.get_indicators()[ 1 ] ) );
 
  // the two fills satisfy everything, a word not matching its cells does not
  for( const v_int & a : { v_int{ 1 , 2 , 1 , 2 , 3 } ,
@@ -2487,9 +2490,11 @@ static void test_copy( void )
  std::vector< double > c = { 5 , 0 , 2 };
  b.chg_costs( c , Block::Range( 0 , 3 ) );
  b.set_search( "int_search([x0],input_order,indomain_min,complete)" );
+ // any Configuration is refused, the only R3 Block being the copy
  assert( throws( [ & ]() {
-  SimpleConfiguration< int > r3bc( 1 );
-  delete b.get_R3_Block( & r3bc ); } ) );
+  std::unique_ptr< Configuration > r3bc(
+				 Configuration::deserialize( "BPar-I.txt" ) );
+  delete b.get_R3_Block( r3bc.get() ); } ) );
 
  std::unique_ptr< CSPBlock > cp( static_cast< CSPBlock * >(
 						 b.get_R3_Block() ) );
@@ -2552,6 +2557,38 @@ static void test_copy( void )
  assert( ( cp->var( 0 ).get_value() == 1 ) &&
 	 ( cp->get_soft_indicator( 2 )->get_value() == 1 ) );
 
+ // a constraint turned soft and one added soft after the generation have
+ // their b_k, abstract Constraint and half reification in the dynamic
+ // groups of the original, and in the same ones of a copy made then, so
+ // that a Solution of the copy is one of the original, position by position
+ w = { 3 };
+ b.chg_weights( w , Block::Subset{ 1 } );
+ b.add_constraints( { CSPBlock::kLinear } , { { 1 } } ,
+		    { { 1 , CSPBlock::kLE , 2 } } , { 2 } );
+ std::unique_ptr< CSPBlock > c2( static_cast< CSPBlock * >(
+						 b.get_R3_Block() ) );
+ apply_config( *c2 , "BPar-I.txt" );
+ c2->generate_abstract_variables();
+ c2->generate_abstract_constraints();
+ c2->generate_objective();
+ c2->set_abstract_solution( v_int{ 3 , 3 , 3 } );
+ b.set_abstract_solution( v_int{ 1 , 1 , 2 } );
+ {
+  std::unique_ptr< Solution > sol( c2->get_Solution( nullptr , false ) );
+  sol->write( & b );
+  }
+ assert( b.var( 0 ).get_value() == 3 );
+ for( Block::Index k = 0 ; k < b.get_number_constraints() ; ++k ) {
+  const auto bk = b.get_soft_indicator( k );
+  const auto ck = c2->get_soft_indicator( k );
+  assert( ( ! bk ) == ( ! ck ) );
+  assert( ( ! bk ) || ( bk->get_value() == ck->get_value() ) );
+  assert( ( ! b.get_half_reification( k ) ) ==
+	  ( ! c2->get_half_reification( k ) ) );
+  }
+ assert( b.get_soft_indicator( 1 ) && b.get_soft_indicator( 4 ) &&
+	 ( b.get_soft_indicator( 4 )->get_value() == 0 ) );
+
  // a change of the universes cannot be replayed on a copy with the
  // indicators: the original, which has none, has changed, the copy has not
  CSPBlock o;
@@ -2567,6 +2604,42 @@ static void test_copy( void )
  assert( ( o.get_universe( 0 ).size() == 4 ) &&
 	 ( oc->get_universe( 0 ).size() == 3 ) );
  o.unregister_Solver( & uo );
+
+ // a late replay, as an R3BSolver makes at its compute(): the Modification
+ // queued while the universes grow, some in a GroupModification, map each
+ // value by its variable and itself, those of a cost changed before an
+ // add of values whose slots it shifts included
+ CSPBlock q;
+ q.load( { let , let , let } , {} , {} , {} );
+ std::unique_ptr< CSPBlock > qc( static_cast< CSPBlock * >(
+						 q.get_R3_Block() ) );
+ FakeSolver fq;
+ q.register_Solver( & fq );
+ const auto cost = [ & ]( Block::Index i , int d , double v ,
+			  ModParam par = eModBlck ) {
+  std::vector< double > nc = { v };
+  q.chg_costs( nc , Block::Subset{ q.value_index( i , d ) } , true , par );
+  };
+ cost( 2 , 1 , 9 );                                  // slot 6, then 7
+ q.add_values( Block::Subset{ 0 } , { { 4 } } );
+ cost( 2 , 3 , 7 );
+ {
+  const auto ch = q.open_channel();
+  const auto par = Observer::make_par( eModBlck , ch );
+  q.add_values( Block::Subset{ 2 } , { { 5 } } , par );
+  cost( 1 , 2 , 8 , par );
+  cost( 2 , 5 , 3 , par );
+  q.close_channel( ch );
+  }
+ fq.lock_Modification_list();
+ for( auto & mod : fq.get_Modification_list() )
+  q.map_forward_Modification( qc.get() , mod.get() );
+ fq.get_Modification_list().clear();
+ fq.unlock_Modification_list();
+ q.unregister_Solver( & fq );
+ assert( same( *qc , q ) &&
+	 ( qc->get_costs()[ qc->value_index( 2 , 1 ) ] == 9 ) &&
+	 ( qc->get_costs()[ qc->value_index( 2 , 5 ) ] == 3 ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2607,6 +2680,11 @@ static void test_copy_structure( void )
  auto & t1 = *static_cast< CSPBlock * >( cp->get_nested_Block( 1 ) );
  assert( same( *cp , b ) && same( t1 , s1 ) && ( t1.get_costs()[ 1 ] == 6 ) );
  b.unregister_Solver( & us );
+
+ // the BlockConfig of the original, which a BranchAndXSolver gives its
+ // copies, keeps the structure and the data of the sub-Block of the copy
+ apply_config( *cp , "BPar-D.txt" );
+ assert( ( cp->get_nested_Block( 1 ) == & t1 ) && same( t1 , s1 ) );
 
  // the abstract representation of both: the values of the sub-Block of the
  // copy mapped back into those of the original
