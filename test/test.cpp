@@ -2745,6 +2745,92 @@ static void test_copy( void )
   assert( ( r.get_soft_indicator( 2 )->get_value() == 0 ) &&
 	  ( r.get_soft_indicator( 0 )->get_value() == 1 ) &&
 	  ( r.get_soft_indicator( 1 )->get_value() == 0 ) );
+  // and the terms of the Objective in the same order, that of "b+"
+  const auto terms = []( CSPBlock & blk ) {
+   auto lf = static_cast< LinearFunction * >( static_cast< FRealObjective * >(
+				    blk.get_objective() )->get_function() );
+   std::vector< std::pair< long , double > > t;
+   for( Block::Index p = 0 ; p < lf->get_num_active_var() ; ++p ) {
+    const auto v = lf->get_active_var( p );
+    long id = -1;
+    for( Block::Index k = 0 ; k < blk.get_number_constraints() ; ++k )
+     if( blk.get_soft_indicator( k ) == v )
+      id = - 1 - long( k );
+    for( Block::Index sl = 0 ; sl < blk.get_costs().size() ; ++sl )
+     if( & blk.indicator( sl ) == v )
+      id = long( sl );
+    t.emplace_back( id , lf->get_coefficient( p ) );
+    }
+   return( t );
+   };
+  const auto tr = terms( r );
+  const auto ns = r.get_costs().size();
+  assert( ( terms( *rc ) == tr ) && ( tr.size() == ns + 3 ) &&
+	  ( tr[ ns ].first == -3 ) && ( tr[ ns + 1 ].first == -1 ) &&
+	  ( tr[ ns + 2 ].first == -2 ) );
+  }
+ {
+  // a late replay whose first Modification comes before the constraint 3
+  // that the original adds soft, and then the constraint 0 turned soft:
+  // "b+" is b_3, b_0 in the original, and so in the copy, which has not the
+  // constraint 3 yet when it replays the change of a cost
+  CSPBlock r;
+  r.load( { let , let , let } , { CSPBlock::kLinear , CSPBlock::kLinear ,
+				  CSPBlock::kLinear } ,
+	  { { 0 , 1 } , { 1 , 2 } , { 0 , 2 } } ,
+	  { lin( 1 , -1 , 0 ) , lin( 1 , -1 , 0 ) , lin( 1 , -1 , 1 ) } );
+  generate( r );
+  std::unique_ptr< CSPBlock > rc( static_cast< CSPBlock * >(
+						 r.get_R3_Block() ) );
+  generate( *rc );
+  FakeSolver fr;
+  r.register_Solver( & fr );
+  std::vector< double > w = { 2 };
+  r.chg_costs( w , Block::Subset{ r.value_index( 0 , 1 ) } );
+  r.add_constraints( { CSPBlock::kLinear } , { { 0 , 1 } } ,
+		     { lin( 1 , 1 , 4 ) } , { 3 } );
+  w = { 5 };
+  r.chg_weights( w , Block::Subset{ 0 } );
+  replay( r , *rc , fr );
+  r.unregister_Solver( & fr );
+  assert( same( *rc , r ) );
+  // at ( 3 , 3 , 2 ) b_0 = 1 and b_3 = 0 in the copy, the other way round
+  // at ( 3 , 1 , 3 ) in the original: swapped positions would swap them
+  twins( r , *rc , v_int{ 3 , 1 , 3 } , v_int{ 3 , 3 , 2 } );
+  assert( ( r.get_soft_indicator( 0 )->get_value() == 1 ) &&
+	  ( r.get_soft_indicator( 3 )->get_value() == 0 ) );
+  }
+ // a copy that generates out of a state that its original did not have
+ // when it generated is told at the first replay: the constraint 0 made
+ // soft, or a constraint added, before the original generates and before
+ // the replay on the copy, which then generates
+ for( int added = 0 ; added < 2 ; ++added ) {
+  CSPBlock r;
+  r.load( { let , let , let } , { CSPBlock::kLinear , CSPBlock::kLinear ,
+				  CSPBlock::kLinear } ,
+	  { { 0 , 1 } , { 1 , 2 } , { 0 , 2 } } ,
+	  { lin( 1 , -1 , 0 ) , lin( 1 , -1 , 0 ) , lin( 1 , -1 , 1 ) } );
+  std::unique_ptr< CSPBlock > rc( static_cast< CSPBlock * >(
+						 r.get_R3_Block() ) );
+  FakeSolver fr;
+  r.register_Solver( & fr );
+  if( added )
+   r.add_constraints( { CSPBlock::kLinear } , { { 0 , 1 } } ,
+		      { lin( 1 , 1 , 4 ) } , { inf } );
+  else {
+   std::vector< double > w = { 5 };
+   r.chg_weights( w , Block::Subset{ 0 } );
+   }
+  generate( r );
+  generate( *rc );
+  fr.lock_Modification_list();
+  const auto mods = fr.get_Modification_list();
+  fr.get_Modification_list().clear();
+  fr.unlock_Modification_list();
+  r.unregister_Solver( & fr );
+  assert( throws( [ & ]() {
+   for( auto & mod : mods )
+    r.map_forward_Modification( rc.get() , mod.get() ); } ) );
   }
  }
 

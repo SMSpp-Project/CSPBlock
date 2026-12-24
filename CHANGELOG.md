@@ -43,7 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of values, the copy then taking the dynamic b_k and half reifications of
   the original that it misses in their order (`adopt_order()`), and an
   `NBModification` of the copy, as `issuePMod` says, after a copy made
-  again, so that `LagrangianDualSolver` with
+  again; this holds if the copy generates after the original and after
+  the replay of all the changes of the original (or with neither changed
+  since the copy), and a copy that has generated otherwise is told by a
+  `std::logic_error` of the replay and of the mapping of the solutions
+  (`check_layout()`); the terms of the b_k of the abstract Objective come
+  in the order of the groups "b" and "b+", so that `LagrangianDualSolver` with
   `int_LDSlv_iBCopy` 1 and the parallel `BranchAndXSolver` can use it
 
 - the soft n queens in `test/battery.cpp`, a positive table of the

@@ -512,7 +512,8 @@ class CSPBlock : public Block
   * With them, it builds the FRealObjective \f$\min \sum_s c_s y_s +
   * \sum_{k \in S} w_k (1 - b_k)\f$ of the class, the s-th term being the
   * indicator of the s-th slot and the terms of the \f$b_k\f$ coming after
-  * those of all the slots, in the order of k; a change of a weight or of an
+  * those of all the slots, in the order of the groups "b" and "b+" (that
+  * of a copy as that of its original); a change of a weight or of an
   * activity changes their coefficients and the constant [see chg_weights()
   * and chg_active()], and a soft constraint added later on [see
   * add_constraints()] adds its term. With a structure the
@@ -1139,22 +1140,26 @@ class CSPBlock : public Block
  * structure, built anew with the sub-Block having the current domains and
  * costs of those of this CSPBlock, which may differ from those of the
  * father [see add_Modification()]. The copy is made before any abstract
- * representation, and it has the indicators if this CSPBlock has them; if
- * this CSPBlock has generated its abstract representation, the copy
- * generates its own with each part in the same group and in the same
- * position, as this CSPBlock has it when the copy generates (the plan of
- * the copy is taken again at each mapped Modification until then): the
- * \f$b_k\f$ and the HalfReifiedConstraint of the constraints that have
- * turned soft, or have been added, after the generation, which stay in the
- * dynamic groups "b+" and "half+" in the order they came even when the
- * constraint is hard again, and the abstract Constraint of the constraints
- * added after it, in the dynamic group of their kind. Once both have
- * generated, the replay of the changes keeps it so [see
- * map_forward_Modification()]; hence the abstract Variable and Constraint
+ * representation, and it has the indicators if this CSPBlock has them.
+ * The copy generates its abstract representation as this CSPBlock has it
+ * when the copy generates (the plan of the copy is taken again at each
+ * mapped Modification until then), with each part in the same group and
+ * in the same position: the \f$b_k\f$ and the HalfReifiedConstraint of
+ * the constraints that have turned soft, or have been added, after the
+ * generation, which stay in the dynamic groups "b+" and "half+" in the
+ * order they came even when the constraint is hard again, and the abstract
+ * Constraint of the constraints added after it, in the dynamic group of
+ * their kind; the replay of the changes keeps it so [see
+ * map_forward_Modification()]. Hence the abstract Variable and Constraint
  * of the two correspond by group and by position, and a Solution of one is
- * one of the other [see map_back_solution()]. What the
- * abstract view of this CSPBlock hides beneath it [see the class] is not
- * copied, the domain beneath the view of the copy being its current
+ * one of the other [see map_back_solution()], provided that the copy
+ * generates after this CSPBlock has generated and after all the
+ * Modification of this CSPBlock have been replayed on it (or with neither
+ * changed since the copy was made); a copy that has generated otherwise is
+ * told by a std::logic_error of map_forward_Modification(),
+ * map_back_solution() or map_forward_solution() [see check_layout()]. What
+ * the abstract view of this CSPBlock hides beneath it [see the class] is
+ * not copied, the domain beneath the view of the copy being its current
  * domain.
  *  @{ */
 
@@ -1478,14 +1483,14 @@ class CSPBlock : public Block
  /** Which constraints have their \f$b_k\f$ in the static group "b" and
   * which, in order, in the dynamic group "b+"; how many constraints have
   * their abstract Constraint in the static groups, the others being in the
-  * dynamic ones (Inf< Index >() if the abstract Constraint have not been
-  * generated); which have their HalfReifiedConstraint in the static group
+  * dynamic ones; which have their HalfReifiedConstraint in the static group
   * "half" and which, in order, in the dynamic group "half+". A copy
   * generates its abstract representation as the plan of its original says
   * [see get_R3_Block()]. */
 
  struct ARPlan {
   bool set = false;  ///< whether there is a plan at all
+  bool cns = false;  ///< whether it has the part of the abstract Constraint
   Subset b;          ///< the constraints with a static b_k
   Subset b_dyn;      ///< those with a dynamic b_k, in order
   Index m_static = 0;  ///< the constraints with a static Constraint
@@ -1502,8 +1507,12 @@ class CSPBlock : public Block
  [[nodiscard]] ARPlan plan( void ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// takes the plan of \p orig, its original, if this copy has not
- /// generated its abstract Variable yet, and so do the sub-Block
+ /// takes the plan of \p orig, its original, for what it has not generated
+ /** Takes the plan of \p orig, its original, if this copy has not generated
+  * its abstract Variable yet, and only the part of the abstract Constraint
+  * if it has generated them and not its abstract Constraint; so do the
+  * sub-Block. A part of the plan that \p orig has not generated is empty,
+  * and the copy generates that part as if it had no plan. */
 
  void refresh_plan( const CSPBlock & orig );
 
@@ -1519,6 +1528,21 @@ class CSPBlock : public Block
   * and in which order [see map_forward_Modification()]. */
 
  void adopt_order( const CSPBlock & orig , ModParam issueAMod );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// throws std::logic_error if \p copy is not laid out as this CSPBlock
+ /** Throws std::logic_error, naming \p method, if \p copy and this
+  * CSPBlock, both generated, have not the same \f$b_k\f$ in the group
+  * "b", or, when both have generated their abstract Constraint, not the
+  * same number of static abstract Constraint or not the same half
+  * reifications in the group "half"; with \p dyn, the order of the groups
+  * "b+" and "half+" too. The static groups never change after the
+  * generation, so that a difference there means that the copy has
+  * generated out of a state that the original did not have when it
+  * generated [see get_R3_Block()]. */
+
+ void check_layout( const CSPBlock & copy , bool dyn ,
+		    const char * method ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// builds the HalfReifiedConstraint of the k-th constraint, which has its

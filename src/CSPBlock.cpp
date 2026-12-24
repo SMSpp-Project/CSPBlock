@@ -1746,7 +1746,8 @@ void CSPBlock::generate_abstract_constraints( Configuration * stcc )
  // its :Constraint never move
  // the constraints of a copy that its original has in the dynamic groups
  // come after, in the same order [see get_R3_Block()]
- const Index ms = f_plan.set ? std::min( f_plan.m_static , Index( m ) ) : m;
+ const bool pc = f_plan.set && f_plan.cns;
+ const Index ms = pc ? std::min( f_plan.m_static , Index( m ) ) : m;
  f_m_static = ms;
  Index n_lin = 0 , n_ne = 0 , n_ad = 0 , n_tb = 0 , n_el = 0 , n_cu = 0;
  for( Index k = 0 ; k < ms ; ++k ) {
@@ -1822,7 +1823,7 @@ void CSPBlock::generate_abstract_constraints( Configuration * stcc )
  // active and soft
  v_hk.assign( m , nullptr );
  Subset sh;
- if( f_plan.set ) {
+ if( pc ) {
   for( auto k : f_plan.h )
    if( ( k < m ) && v_bk[ k ] )
     sh.push_back( k );
@@ -1856,7 +1857,7 @@ void CSPBlock::generate_abstract_constraints( Configuration * stcc )
  // the half reifications of the b_k that have none yet
  for( Index k = ms ; k < m ; ++k )
   add_abstract_constraint( k , eNoMod );
- if( f_plan.set )
+ if( pc )
   for( auto k : f_plan.h_dyn )
    if( ( k < m ) && v_bk[ k ] && ( ! v_hk[ k ] ) )
     add_half( k , eNoMod );
@@ -1917,21 +1918,30 @@ void CSPBlock::generate_objective( Configuration * objc )
  if( ! f_indicators )  // the costs are only in the physical representation
   return;
 
- // the s-th term is the indicator of the s-th slot, then the b_k, each
- // worth - w_k if the constraint is active and soft and 0 otherwise, with
- // the sum of these w_k as the constant
+ // the s-th term is the indicator of the s-th slot, then the b_k in the
+ // order of the groups "b" and "b+", each worth - w_k if the constraint is
+ // active and soft and 0 otherwise, with the sum of these w_k as the
+ // constant
  LinearFunction::v_coeff_pair coeffs;
  coeffs.reserve( v_y.size() + v_bk.size() );
  for( Index s = 0 ; s < v_y.size() ; ++s )
   coeffs.emplace_back( & v_y[ s ] , v_costs[ s ] );
- double ct = 0;
+ std::map< const ColVariable * , Index > who;
  for( Index k = 0 ; k < v_bk.size() ; ++k )
-  if( v_bk[ k ] ) {
-   const bool on = v_active[ k ] && ( ! is_hard( k ) );
-   coeffs.emplace_back( v_bk[ k ] , on ? - v_weights[ k ] : 0 );
-   if( on )
-    ct += v_weights[ k ];
-   }
+  if( v_bk[ k ] )
+   who[ v_bk[ k ] ] = k;
+ double ct = 0;
+ const auto term = [ & ]( const ColVariable & b ) {
+  const auto k = who.at( & b );
+  const bool on = v_active[ k ] && ( ! is_hard( k ) );
+  coeffs.emplace_back( v_bk[ k ] , on ? - v_weights[ k ] : 0 );
+  if( on )
+   ct += v_weights[ k ];
+  };
+ for( const auto & b : v_b )
+  term( b );
+ for( const auto & b : l_b )
+  term( b );
 
  f_obj.set_function( new LinearFunction( std::move( coeffs ) , ct ) ,
 		     eNoMod );
@@ -3851,7 +3861,10 @@ CSPBlock::ARPlan CSPBlock::plan( void ) const
   p.b.push_back( who.at( & b ) );
  for( const auto & b : l_b )
   p.b_dyn.push_back( who.at( & b ) );
- p.m_static = ( AR & HasCns ) ? f_m_static : Inf< Index >();
+ if( ! ( AR & HasCns ) )
+  return( p );
+ p.cns = true;
+ p.m_static = f_m_static;
  for( const auto & h : v_half )
   p.h.push_back( h.get_constraint_index() );
  for( const auto & h : l_half )
@@ -3865,6 +3878,15 @@ void CSPBlock::refresh_plan( const CSPBlock & orig )
 {
  if( ! ( AR & HasVar ) )
   f_plan = orig.plan();
+ else
+  if( ! ( AR & HasCns ) ) {  // only the part of the abstract Constraint
+   auto p = orig.plan();
+   f_plan.set = f_plan.set || p.set;  // the part of the Variable is spent
+   f_plan.cns = p.cns;
+   f_plan.m_static = p.m_static;
+   f_plan.h = std::move( p.h );
+   f_plan.h_dyn = std::move( p.h_dyn );
+   }
  if( v_Block.size() == orig.v_Block.size() )
   for( Index g = 0 ; g < v_Block.size() ; ++g )
    group_Block( g ).refresh_plan( orig.group_Block( g ) );
@@ -3888,8 +3910,12 @@ void CSPBlock::adopt_order( const CSPBlock & orig , ModParam issueAMod )
  // the b_k it misses, in the order of the dynamic group of the original
  Subset touched;
  for( const auto & b : orig.l_b ) {
+  // a constraint that the copy has not yet stops it, so that what comes
+  // after it does not come before it
   const auto k = who.at( & b );
-  if( ( k >= m ) || v_bk[ k ] )
+  if( k >= m )
+   break;
+  if( v_bk[ k ] )
    continue;
   std::list< ColVariable > nb( 1 );
   nb.front().set_type( ColVariable::kBinary , eNoBlck );
@@ -3902,7 +3928,9 @@ void CSPBlock::adopt_order( const CSPBlock & orig , ModParam issueAMod )
  if( AR & HasCns )
   for( const auto & h : orig.l_half ) {
    const auto k = h.get_constraint_index();
-   if( ( k >= m ) || ( ! v_bk[ k ] ) || v_hk[ k ] )
+   if( ( k >= m ) || ( ! v_bk[ k ] ) )
+    break;
+   if( v_hk[ k ] )
     continue;
    add_half( k , par );
    touched.push_back( k );
@@ -3913,6 +3941,48 @@ void CSPBlock::adopt_order( const CSPBlock & orig , ModParam issueAMod )
   sync_constraint( k , issueAMod );
  if( ! touched.empty() )
   sync_constant( issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CSPBlock::check_layout( const CSPBlock & copy , bool dyn ,
+			     const char * method ) const
+{
+ if( ( f_structure != kNoStructure ) ||
+     ( copy.f_structure != kNoStructure ) ||
+     ( ! ( AR & HasVar ) ) || ( ! ( copy.AR & HasVar ) ) )
+  return;
+ const auto ks = []( const CSPBlock & blk , const auto & grp ) {
+  std::map< const ColVariable * , Index > who;
+  for( Index k = 0 ; k < blk.v_bk.size() ; ++k )
+   if( blk.v_bk[ k ] )
+    who[ blk.v_bk[ k ] ] = k;
+  Subset r;
+  for( const auto & b : grp )
+   r.push_back( who.at( & b ) );
+  return( r );
+  };
+ const auto hs = []( const auto & grp ) {
+  Subset r;
+  for( const auto & h : grp )
+   r.push_back( h.get_constraint_index() );
+  return( r );
+  };
+ bool same = ( ks( *this , v_b ) == ks( copy , copy.v_b ) );
+ if( dyn )
+  same = same && ( ks( *this , l_b ) == ks( copy , copy.l_b ) );
+ if( same && ( AR & HasCns ) && ( copy.AR & HasCns ) ) {
+  same = ( f_m_static == copy.f_m_static ) &&
+         ( hs( v_half ) == hs( copy.v_half ) );
+  if( dyn )
+   same = same && ( hs( l_half ) == hs( copy.l_half ) );
+  }
+ if( ! same )
+  throw( std::logic_error( std::string( "CSPBlock::" ) + method +
+			   ": the copy has not generated its abstract "
+			   "representation as the original has it; it has to "
+			   "generate after the original, and after the replay "
+			   "of all the Modification of the original" ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3978,6 +4048,7 @@ void CSPBlock::copy_solution( const CSPBlock & from , int w ,
   if( ( ! from.v_bk[ k ] ) != ( ! v_bk[ k ] ) )
    throw( std::logic_error( _prfx + "the two CSPBlock do not have the "
 			    "same abstract representation" ) );
+ from.check_layout( *this , true , method );
 
  // the sub-Block copy their own, the same part
  for( Index g = 0 ; g < v_Block.size() ; ++g )
@@ -4055,6 +4126,7 @@ bool CSPBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
  // a copy that has not generated its abstract representation yet will
  // generate it as this CSPBlock has it now
  pb->refresh_plan( *this );
+ check_layout( *pb , false , "map_forward_Modification" );
 
  // a GroupModification, whose sub-Modification are mapped one by one in
  // the channels nested into those given
@@ -4063,12 +4135,19 @@ bool CSPBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
 		       pb->open_channel( par2chnl( issuePMod ) ) );
   auto iPA = make_par( par2mod( issueAMod ) ,
 		       pb->open_channel( par2chnl( issueAMod ) ) );
+  // the channels are closed also if a replay throws, else the later
+  // Modification of the copy would stay in them
+  struct Close {
+   CSPBlock * b; ModParam pm , pa;
+   ~Close() {
+    b->close_channel( par2chnl( pm ) );
+    b->close_channel( par2chnl( pa ) );
+    }
+   } close{ pb , iPM , iPA };
   bool ok = true;
   for( const auto & sub : gmod->sub_Modifications() )
    if( ! map_forward_Modification( pb , sub.get() , nullptr , iPM , iPA ) )
     ok = false;
-  pb->close_channel( par2chnl( iPM ) );
-  pb->close_channel( par2chnl( iPA ) );
   return( ok );
   }
 
