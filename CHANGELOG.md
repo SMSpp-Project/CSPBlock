@@ -192,6 +192,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `FlatZincCSPSolver` reads the output of the backend by opening the file
+  anew at each read, from where the last one stopped: on macOS the stream
+  kept open did not see what was written after it met the end of the
+  file, so that no assignment was read and `compute()` returned `kError`.
 - `FlatZincCSPSolver` gives `dblMaxTime` to the backend, as the
   `--time-limit` of the MiniZinc driver or the `-t` of a FlatZinc solver,
   so that a stopped backend prints its last assignment and its statistics,

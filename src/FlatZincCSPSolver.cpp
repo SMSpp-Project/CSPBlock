@@ -160,15 +160,18 @@ int run( const std::filesystem::path & exe ,
   return( -1 );
   }
 
- // what the process has written so far is read as it grows
+ // what the process has written so far is read as it grows: the file is
+ // opened anew each time from where the last read stopped, since a stream
+ // kept open may not see what is written after it has met the end of the
+ // file (the end of file of stdio is sticky on BSD and macOS)
  out.clear();
- std::ifstream read;
  const auto grow = [ & ]( void ) {
-  if( ! read.is_open() )
-   read.open( ofile , std::ios::binary );
+  std::ifstream read( ofile , std::ios::binary );
   if( ! read.is_open() )
    return( false );
-  read.clear();
+  read.seekg( std::streamoff( out.size() ) );
+  if( ! read )
+   return( false );
   std::ostringstream buf;
   buf << read.rdbuf();
   const auto more = buf.str();
@@ -204,7 +207,6 @@ int run( const std::filesystem::path & exe ,
  grow();
  if( ( terminated != 2 ) && watch )
   watch( out , elapsed );
- read.close();
  std::error_code ec;
  std::filesystem::remove( ofile , ec );
 
