@@ -1155,12 +1155,12 @@ class CSPBlock : public Block
  * one of the other [see map_back_solution()], provided that the copy
  * generates after this CSPBlock has generated and after all the
  * Modification of this CSPBlock have been replayed on it (or with neither
- * changed since the copy was made); a copy that has generated otherwise is
- * told by a std::logic_error of map_forward_Modification(),
- * map_back_solution() or map_forward_solution() [see check_layout()]. What
- * the abstract view of this CSPBlock hides beneath it [see the class] is
- * not copied, the domain beneath the view of the copy being its current
- * domain.
+ * changed since the copy was made); a copy whose layout cannot match the
+ * one of the original is told by a std::logic_error of
+ * map_forward_Modification(), map_back_solution() or
+ * map_forward_solution() [see check_layout()]. What the abstract view of
+ * this CSPBlock hides beneath it [see the class] is not copied, the domain
+ * beneath the view of the copy being its current domain.
  *  @{ */
 
  /// returns the copy of the CSPBlock, possibly into \p base

@@ -4131,19 +4131,18 @@ bool CSPBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
  // a GroupModification, whose sub-Modification are mapped one by one in
  // the channels nested into those given
  if( auto gmod = dynamic_cast< const GroupModification * >( mod ) ) {
-  auto iPM = make_par( par2mod( issuePMod ) ,
-		       pb->open_channel( par2chnl( issuePMod ) ) );
-  auto iPA = make_par( par2mod( issueAMod ) ,
-		       pb->open_channel( par2chnl( issueAMod ) ) );
-  // the channels are closed also if a replay throws, else the later
-  // Modification of the copy would stay in them
+  // each channel is closed also if what follows its opening throws, else
+  // the later Modification of the copy would stay in it
   struct Close {
-   CSPBlock * b; ModParam pm , pa;
-   ~Close() {
-    b->close_channel( par2chnl( pm ) );
-    b->close_channel( par2chnl( pa ) );
-    }
-   } close{ pb , iPM , iPA };
+   CSPBlock * b; ModParam p;
+   ~Close() { b->close_channel( par2chnl( p ) ); }
+   };
+  const auto iPM = make_par( par2mod( issuePMod ) ,
+			     pb->open_channel( par2chnl( issuePMod ) ) );
+  Close cpm{ pb , iPM };
+  const auto iPA = make_par( par2mod( issueAMod ) ,
+			     pb->open_channel( par2chnl( issueAMod ) ) );
+  Close cpa{ pb , iPA };
   bool ok = true;
   for( const auto & sub : gmod->sub_Modifications() )
    if( ! map_forward_Modification( pb , sub.get() , nullptr , iPM , iPA ) )

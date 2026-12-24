@@ -2828,7 +2828,7 @@ static void test_copy( void )
   fr.get_Modification_list().clear();
   fr.unlock_Modification_list();
   r.unregister_Solver( & fr );
-  assert( throws( [ & ]() {
+  assert( refuses( [ & ]() {
    for( auto & mod : mods )
     r.map_forward_Modification( rc.get() , mod.get() ); } ) );
   }

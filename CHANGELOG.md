@@ -45,8 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `NBModification` of the copy, as `issuePMod` says, after a copy made
   again; this holds if the copy generates after the original and after
   the replay of all the changes of the original (or with neither changed
-  since the copy), and a copy that has generated otherwise is told by a
-  `std::logic_error` of the replay and of the mapping of the solutions
+  since the copy), and a copy whose layout cannot match the one of the
+  original is told by a `std::logic_error` of the replay and of the mapping of the solutions
   (`check_layout()`); the terms of the b_k of the abstract Objective come
   in the order of the groups "b" and "b+", so that `LagrangianDualSolver` with
   `int_LDSlv_iBCopy` 1 and the parallel `BranchAndXSolver` can use it
