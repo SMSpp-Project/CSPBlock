@@ -260,6 +260,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `chg_active()` and `add_constraints()` no longer refuse an active soft
   constraint, whose weight is now in the Objective
 
+- `FlatZincCSPSolver` gives `dblMaxTime` to a solver that the MiniZinc
+  driver runs as a process as its own `-t`, by `--fzn-flags`, when it
+  declares `-t`, and otherwise leaves it to the grace period of the
+  process, rather than as the `--time-limit` of the driver: at its time
+  limit the driver stops such a solver by a Ctrl-C to the whole console on
+  Windows, which ended `ctest` and the shell that ran it as well, as in
+  `batch-rcpsp` of the tests on MSVC; `-i` goes to the driver also for a
+  solver that declares only `-a` (as Gecode and Chuffed do), which the
+  driver gives it in its place for a problem with an objective, so that a
+  solver terminated at the end of the grace period has printed its
+  improving assignments
+
+- `FlatZincCSPSolver` reads the output of the backend by opening the file
+  anew at each read, from where the last one stopped: on macOS the stream
+  kept open did not see what was written after it met the end of the
+  file, so that no assignment was read and `compute()` returned `kError`
+
 - `FlatZincCSPSolver` gives `dblMaxTime` to the backend, as the
   `--time-limit` of the MiniZinc driver or the `-t` of a FlatZinc solver,
   so that a stopped backend prints its last assignment and its statistics,

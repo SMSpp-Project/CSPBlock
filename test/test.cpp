@@ -514,17 +514,18 @@ static void test_modifications( void )
  // changes c, and none if n is 0
  const auto mods = [ & ]( const std::function< void( void ) > & call ,
 			  unsigned n , int t = 0 , M::ModConcern c = 0 ) {
-  fs.lock_Modification_list();
-  fs.get_Modification_list().clear();
-  fs.unlock_Modification_list();
+  {
+   auto lck = fs.scoped_lock_Modification_list();
+   fs.get_Modification_list().clear();
+   }
   call();
   std::vector< std::shared_ptr< CSPBlockMod > > got;
-  fs.lock_Modification_list();
+  auto lck = fs.scoped_lock_Modification_list();
   for( auto & mod : fs.get_Modification_list() )
    if( auto sm = std::dynamic_pointer_cast< CSPBlockMod >( mod ) )
     got.push_back( sm );
   fs.get_Modification_list().clear();
-  fs.unlock_Modification_list();
+  lck.unlock();
   assert( got.size() == n );
   if( n ) {
    assert( got.front()->type() == t );
@@ -1018,12 +1019,12 @@ static void undone( CSPBlock & b , Change && ch , const v_int & d0 ,
 static void last_domain_mod( FakeSolver & fs , Modification::ModConcern c )
 {
  std::shared_ptr< CSPBlockMod > last;
- fs.lock_Modification_list();
+ auto lck = fs.scoped_lock_Modification_list();
  for( auto & mod : fs.get_Modification_list() )
   if( auto cm = std::dynamic_pointer_cast< CSPBlockMod >( mod ) )
    last = cm;
  fs.get_Modification_list().clear();
- fs.unlock_Modification_list();
+ lck.unlock();
  assert( last && ( last->type() == CSPBlockMod::eChgDomain ) &&
 	 ( last->changes() == c ) );
  }
@@ -1073,9 +1074,10 @@ static void test_domain_views( void )
    auto & y = b.get_indicators();
    const AbstractPath p1( & y[ b.value_index( 0 , 1 ) ] , & b );
    const AbstractPath p4( & y[ b.value_index( 0 , 4 ) ] , & b );
-   fs.lock_Modification_list();
-   fs.get_Modification_list().clear();
-   fs.unlock_Modification_list();
+   {
+    auto lck = fs.scoped_lock_Modification_list();
+    fs.get_Modification_list().clear();
+    }
    std::unique_ptr< Change > undo(
     AbstractChange( AbstractChange::eFixX , { 0 } , { p1 } ).apply( & b ,
 			      true , eNoBlck , eModBlck ) );
@@ -2631,11 +2633,12 @@ static void test_copy( void )
   cost( 2 , 5 , 3 , par );
   q.close_channel( ch );
   }
- fq.lock_Modification_list();
- for( auto & mod : fq.get_Modification_list() )
-  q.map_forward_Modification( qc.get() , mod.get() );
- fq.get_Modification_list().clear();
- fq.unlock_Modification_list();
+ {
+  auto lck = fq.scoped_lock_Modification_list();
+  for( auto & mod : fq.get_Modification_list() )
+   q.map_forward_Modification( qc.get() , mod.get() );
+  fq.get_Modification_list().clear();
+  }
  q.unregister_Solver( & fq );
  assert( same( *qc , q ) &&
 	 ( qc->get_costs()[ qc->value_index( 2 , 1 ) ] == 9 ) &&
@@ -2671,11 +2674,10 @@ static void test_copy( void )
   blk.generate_objective();
   };
  const auto replay = []( CSPBlock & o , CSPBlock & c , FakeSolver & f ) {
-  f.lock_Modification_list();
+  auto lck = f.scoped_lock_Modification_list();
   for( auto & mod : f.get_Modification_list() )
    o.map_forward_Modification( & c , mod.get() );
   f.get_Modification_list().clear();
-  f.unlock_Modification_list();
   };
  const double inf = Inf< double >();
  {
@@ -2823,10 +2825,12 @@ static void test_copy( void )
    }
   generate( r );
   generate( *rc );
-  fr.lock_Modification_list();
-  const auto mods = fr.get_Modification_list();
-  fr.get_Modification_list().clear();
-  fr.unlock_Modification_list();
+  const auto mods = [ & ]() {
+   auto lck = fr.scoped_lock_Modification_list();
+   auto l = std::move( fr.get_Modification_list() );
+   fr.get_Modification_list().clear();
+   return( l );
+   }();
   r.unregister_Solver( & fr );
   assert( refuses( [ & ]() {
    for( auto & mod : mods )

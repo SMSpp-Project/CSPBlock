@@ -160,15 +160,18 @@ int run( const std::filesystem::path & exe ,
   return( -1 );
   }
 
- // what the process has written so far is read as it grows
+ // what the process has written so far is read as it grows: the file is
+ // opened anew each time from where the last read stopped, since a stream
+ // kept open may not see what is written after it has met the end of the
+ // file (the end of file of stdio is sticky on BSD and macOS)
  out.clear();
- std::ifstream read;
  const auto grow = [ & ]( void ) {
-  if( ! read.is_open() )
-   read.open( ofile , std::ios::binary );
+  std::ifstream read( ofile , std::ios::binary );
   if( ! read.is_open() )
    return( false );
-  read.clear();
+  read.seekg( std::streamoff( out.size() ) );
+  if( ! read )
+   return( false );
   std::ostringstream buf;
   buf << read.rdbuf();
   const auto more = buf.str();
@@ -204,7 +207,6 @@ int run( const std::filesystem::path & exe ,
  grow();
  if( ( terminated != 2 ) && watch )
   watch( out , elapsed );
- read.close();
  std::error_code ec;
  std::filesystem::remove( ofile , ec );
 
@@ -215,12 +217,12 @@ int run( const std::filesystem::path & exe ,
  }
 
 /*--------------------------------------------------------------------------*/
-/// the "stdFlags" that the solver \p tag declares in the output \p json of
-/// "--solvers-json" of the MiniZinc driver, as the text of their array,
-/// empty if the solver is not there; the solver is the one whose "id" is
-/// \p tag, or else the first one that has \p tag as a string
+/// the entry of the solver \p tag in the output \p json of "--solvers-json"
+/// of the MiniZinc driver, as the text of its object, empty if the solver
+/// is not there; the solver is the one whose "id" is \p tag, or else the
+/// first one that has \p tag as a string
 
-std::string std_flags( const std::string & json , const std::string & tag )
+std::string solver_entry( const std::string & json , const std::string & tag )
 {
  // the objects of the top-level array, braces in strings left out
  std::vector< std::string > obj;
@@ -261,23 +263,29 @@ std::string std_flags( const std::string & json , const std::string & tag )
   return( ( p != std::string::npos ) && ( o.compare( p , quoted.size() ,
 						     quoted ) == 0 ) );
   };
- const auto flags = [ & ]( const std::string & o ) {
-  auto p = o.find( "\"stdFlags\"" );
-  if( p == std::string::npos )
-   return( std::string() );
-  p = o.find( '[' , p );
-  const auto q = o.find( ']' , p );
-  if( ( p == std::string::npos ) || ( q == std::string::npos ) )
-   return( std::string() );
-  return( o.substr( p , q - p + 1 ) );
-  };
  for( const auto & o : obj )
   if( id_is( o ) )
-   return( flags( o ) );
+   return( o );
  for( const auto & o : obj )
   if( o.find( quoted ) != std::string::npos )
-   return( flags( o ) );
+   return( o );
  return( std::string() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the "stdFlags" that the entry \p o of a solver [see solver_entry()]
+/// declares, as the text of their array, empty if it declares none
+
+std::string std_flags( const std::string & o )
+{
+ auto p = o.find( "\"stdFlags\"" );
+ if( p == std::string::npos )
+  return( std::string() );
+ p = o.find( '[' , p );
+ const auto q = o.find( ']' , p );
+ if( ( p == std::string::npos ) || ( q == std::string::npos ) )
+  return( std::string() );
+ return( o.substr( p , q - p + 1 ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1013,6 +1021,7 @@ std::vector< std::string > FlatZincCSPSolver::backend_flags( bool objective )
  // directly, whose flags are not known, gets only those that a parameter
  // asks for, none of them being one that every solver takes
  std::string declared;
+ bool process = false;  // the solver is an executable that the driver runs
  if( driver ) {
   const auto exe = resolve( FlatZincSolver );
   if( ( ! exe.empty() ) && ( exe != f_json_by ) ) {
@@ -1022,7 +1031,9 @@ std::vector< std::string > FlatZincCSPSolver::backend_flags( bool objective )
             out : "";
    f_json_by = exe;
    }
-  declared = std_flags( f_json , *it );
+  const auto entry = solver_entry( f_json , *it );
+  declared = std_flags( entry );
+  process = entry.find( "\"executable\"" ) != std::string::npos;
   }
  const auto has = [ & ]( const char * f ) {
   return( ( ! driver ) ||
@@ -1040,18 +1051,30 @@ std::vector< std::string > FlatZincCSPSolver::backend_flags( bool objective )
   flags.push_back( "-f" );
  if( ( ! objective ) && ( MaxSol > 1 ) && has( "-n" ) )
   flags.insert( flags.end() , { "-n" , std::to_string( MaxSol ) } );
- if( driver && has( "-i" ) )
+ // the driver takes -i also for a solver that declares only -a, which it
+ // gives for a problem with an objective
+ if( driver && ( has( "-i" ) || has( "-a" ) ) )
   flags.push_back( "-i" );
  if( driver && has( "-s" ) )
   flags.push_back( "-s" );
  if( MaxTime < Inf< double >() ) {
   const auto ms = std::to_string( std::max( 1LL , std::llround( MaxTime *
 								 1000 ) ) );
-  if( driver )
-   flags.insert( flags.end() , { "--time-limit" , ms } );
-  else
+  // the driver stops a solver that it runs as a process at its own time
+  // limit by a Ctrl-C to the whole console on Windows, which also stops
+  // the programs that run this one: such a solver gets -t from the driver
+  // as a flag of its own, which starts no timer of the driver, or else no
+  // limit but that of run_backend()
+  if( ! driver ) {
    if( has( "-t" ) )
     flags.insert( flags.end() , { "-t" , ms } );
+   }
+  else
+   if( ! process )
+    flags.insert( flags.end() , { "--time-limit" , ms } );
+   else
+    if( has( "-t" ) )
+     flags.insert( flags.end() , { "--fzn-flags" , "-t " + ms } );
   }
  return( flags );
  }
