@@ -85,13 +85,20 @@ namespace SMSpp_di_unipi_it
  * are printed. When the executable is the MiniZinc driver,
  * i.e., when vstrFlatZincArgs asks for a solver by "--solver <tag>", a
  * flag is passed only if that solver declares it among the "stdFlags" that
- * the driver lists with "--solvers-json" (read once per executable), and
- * the time limit dblMaxTime is the "--time-limit" of the driver. An
- * executable called without "--solver" is a FlatZinc solver itself, whose
- * flags are not known, since not all the solvers take all the standard
- * ones (e.g., Chuffed has no -p): it gets only those that a parameter asks
- * for, i.e., -p for an intMaxThread other than 1, -f, -n, and the time
- * limit as -t, and neither -i nor -s. The time limit is in the
+ * the driver lists with "--solvers-json" (read once per executable), -i
+ * also if it declares -a, which the driver then gives it in place of -i
+ * for a problem with an objective. The
+ * time limit dblMaxTime is the "--time-limit" of the driver for a solver
+ * that the driver runs within itself; a solver that it runs as a process
+ * (one with an "executable") gets it as its own -t by "--fzn-flags" if it
+ * declares -t, and else only the limit of the process below, since the
+ * driver stops such a solver at its own time limit by a Ctrl-C to the
+ * whole console on Windows, which stops the programs running this one too.
+ * An executable called without "--solver" is a FlatZinc solver itself,
+ * whose flags are not known, since not all the solvers take all the
+ * standard ones (e.g., Chuffed has no -p): it gets only those that a
+ * parameter asks for, i.e., -p for an intMaxThread other than 1, -f, -n,
+ * and the time limit as -t, and neither -i nor -s. The time limit is in the
  * backend, so that it prints its last assignment and its statistics when
  * stopped; the process is terminated, with those it started, only if it is
  * still running \f$\max\{ 1 , T / 10 \}\f$ seconds after the limit
