@@ -16,8 +16,8 @@
 #                                                                            #
 #   Output: $(CSPBkOBJ)  = the final object(s) / library                     #
 #           $(CSPBkLIB)  = external libraries + -L< libdirs >                #
-#            $(CSPBkH)    = the .h files to include for CSPBlock             #
-#                $(CSPBkINC)  = the -I$( CSPBlock directory )                #
+#           $(CSPBkH)    = the .h files to include for CSPBlock              #
+#           $(CSPBkINC)  = the -I$( CSPBlock directory )                     #
 #                                                                            #
 #                             Antonio Frangioni                              #
 #                         Dipartimento di Informatica                        #
