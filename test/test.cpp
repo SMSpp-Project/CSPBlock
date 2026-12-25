@@ -513,17 +513,18 @@ static void test_modifications( void )
  // changes c, and none if n is 0
  const auto mods = [ & ]( const std::function< void( void ) > & call ,
 			  unsigned n , int t = 0 , M::ModConcern c = 0 ) {
-  fs.lock_Modification_list();
-  fs.get_Modification_list().clear();
-  fs.unlock_Modification_list();
+  {
+   auto lck = fs.scoped_lock_Modification_list();
+   fs.get_Modification_list().clear();
+   }
   call();
   std::vector< std::shared_ptr< CSPBlockMod > > got;
-  fs.lock_Modification_list();
+  auto lck = fs.scoped_lock_Modification_list();
   for( auto & mod : fs.get_Modification_list() )
    if( auto sm = std::dynamic_pointer_cast< CSPBlockMod >( mod ) )
     got.push_back( sm );
   fs.get_Modification_list().clear();
-  fs.unlock_Modification_list();
+  lck.unlock();
   assert( got.size() == n );
   if( n ) {
    assert( got.front()->type() == t );
@@ -1017,12 +1018,12 @@ static void undone( CSPBlock & b , Change && ch , const v_int & d0 ,
 static void last_domain_mod( FakeSolver & fs , Modification::ModConcern c )
 {
  std::shared_ptr< CSPBlockMod > last;
- fs.lock_Modification_list();
+ auto lck = fs.scoped_lock_Modification_list();
  for( auto & mod : fs.get_Modification_list() )
   if( auto cm = std::dynamic_pointer_cast< CSPBlockMod >( mod ) )
    last = cm;
  fs.get_Modification_list().clear();
- fs.unlock_Modification_list();
+ lck.unlock();
  assert( last && ( last->type() == CSPBlockMod::eChgDomain ) &&
 	 ( last->changes() == c ) );
  }
@@ -1072,9 +1073,10 @@ static void test_domain_views( void )
    auto & y = b.get_indicators();
    const AbstractPath p1( & y[ b.value_index( 0 , 1 ) ] , & b );
    const AbstractPath p4( & y[ b.value_index( 0 , 4 ) ] , & b );
-   fs.lock_Modification_list();
-   fs.get_Modification_list().clear();
-   fs.unlock_Modification_list();
+   {
+    auto lck = fs.scoped_lock_Modification_list();
+    fs.get_Modification_list().clear();
+    }
    std::unique_ptr< Change > undo(
     AbstractChange( AbstractChange::eFixX , { 0 } , { p1 } ).apply( & b ,
 			      true , eNoBlck , eModBlck ) );
