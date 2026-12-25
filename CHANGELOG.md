@@ -247,6 +247,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `FlatZincCSPSolver::compute()` and `TableCSPSolver::compute()` hold the
+  mutex of the `Solver` by a `std::unique_lock`, rather than by `lock()`
+  and `unlock()` by hand, which an exception of what they call in between
+  (the writing of the FlatZinc, the run of the backend) skipped, leaving
+  the `Solver` locked; they `read_lock()` the `CSPBlock` for the whole call
+  by a `BlockLock`, unless their identity owns it already (as lent to
+  them), as `Block.h` asks of a `Solver` that reads its `Block`, and return
+  `kBlockLocked` if it cannot be locked
+
 - `FlatZincCSPSolver` returned `kError` in place of `kInfeasible`, and
   `kLowPrecision` in place of `kOK`, with an active soft constraint, which
   the backend enforced as a hard one; it is now half reified [see Added]

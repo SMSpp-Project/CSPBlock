@@ -100,6 +100,10 @@ class TableCSPSolver : public Solver
 
 /*--------------------- METHODS FOR SOLVING THE MODEL ----------------------*/
  /// goes through the tuples of the table, returning the status [see the class]
+ /** The CSPBlock is read_lock()-ed for the whole call, unless the identity
+  * of the Solver owns it already [see Block::is_owned_by()]: kBlockLocked
+  * is returned if it cannot be, and the result of the previous call is
+  * left as it was. */
 
  int compute( bool changedvars = true ) override;
 

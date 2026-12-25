@@ -405,7 +405,10 @@ class FlatZincCSPSolver : public Solver
  /// solves the CSPBlock by running the backend on its FlatZinc
  /** Writes the CSPBlock in FlatZinc, runs the backend on it and reads the
   * solution back; the returned status is described in the comments to the
-  * class. */
+  * class. The CSPBlock is read_lock()-ed for the whole call, unless the
+  * identity of the Solver owns it already [see Block::is_owned_by()]:
+  * kBlockLocked is returned if it cannot be, and the result of the
+  * previous call is left as it was. */
 
  int compute( bool changedvars = true ) override;
 

@@ -573,15 +573,21 @@ int FlatZincCSPSolver::compute( bool changedvars )
 				"strFlatZincSolver is empty, set it in the "
 				"ComputeConfig" ) );
 
- lock();
+ // the mutex is given back however this method is left, the exceptions
+ // included, and so is the CSPBlock, which is only read here and hence
+ // read_lock()-ed for the whole call, unless the identity of this Solver
+ // owns it already: one that cannot be locked is reported by the return
+ // value, and leaves the result of the previous call as it was
+ std::unique_lock< Solver > self( *this );
+ BlockLock lck( f_Block , f_id , true );
+ if( ! lck )
+  return( kBlockLocked );
 
  // read the Modification: with nothing changed since the last compute() and
  // a result already there, the cached one stands [see the class]
  process_outstanding_Modification();
- if( ( ! f_reload ) && ( f_status != kUnEval ) ) {
-  unlock();
+ if( ( ! f_reload ) && ( f_status != kUnEval ) )
   return( f_status );
-  }
 
  f_status = kUnEval;
  f_has_sol = false;
@@ -595,7 +601,6 @@ int FlatZincCSPSolver::compute( bool changedvars )
 
  if( resolve( FlatZincSolver ).empty() ) {  // the backend is not found
   f_status = kError;
-  unlock();
   return( f_status );
   }
 
@@ -603,7 +608,6 @@ int FlatZincCSPSolver::compute( bool changedvars )
  const auto fzn = temp_file( "fzncsp_XXXXXX.mzn" );
  if( fzn.empty() ) {
   f_status = kError;
-  unlock();
   return( f_status );
   }
  const std::string model = flatzinc();
@@ -618,7 +622,6 @@ int FlatZincCSPSolver::compute( bool changedvars )
  if( ! written ) {
   std::filesystem::remove( fzn , ec );
   f_status = kError;
-  unlock();
   return( f_status );
   }
 
@@ -639,7 +642,6 @@ int FlatZincCSPSolver::compute( bool changedvars )
 
  if( rc < 0 ) {  // the backend could not be run
   f_status = kError;
-  unlock();
   return( f_status );
   }
 
@@ -702,7 +704,6 @@ int FlatZincCSPSolver::compute( bool changedvars )
   v_prev = v_sol;
 
  f_reload = false;  // this result holds until the next Modification
- unlock();
  return( f_status );
  }
 

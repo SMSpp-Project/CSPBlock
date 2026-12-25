@@ -10,7 +10,9 @@
  * Modification::changes()], the CSPBlockChange with its undo, the
  * abstract representation against the physical one, and FlatZincCSPSolver
  * on the 4 queens, with and without a search [see BSPar.txt], and with the
- * backends that check how its process is run [see BSPar-process.txt].
+ * backends that check how its process is run [see BSPar-process.txt], and
+ * the lock that TableCSPSolver and FlatZincCSPSolver take of the CSPBlock
+ * in compute().
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -23,12 +25,14 @@
 /*--------------------------------------------------------------------------*/
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <latch>
 #include <memory>
 #include <random>
 #include <sstream>
@@ -2971,6 +2975,80 @@ static void test_table_solver( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the lock of the CSPBlock in compute(): a write lock of another thread
+/// makes TableCSPSolver wait, one of another owner in this thread makes it
+/// and FlatZincCSPSolver return kBlockLocked, one of the identity of the
+/// Solver (as lent to it) lets it go, and the CSPBlock is given back at the
+/// end, also on the way out of a backend that is not found
+
+static void test_solver_lock( void )
+{
+ const v_int let = { 1 , 2 , 3 };
+ CSPBlock b;
+ b.load( { { 1 , 2 , 3 } , let , let } ,
+	 { CSPBlock::kExtension , CSPBlock::kLinear } ,
+	 { { 0 , 1 , 2 } , { 1 , 2 } } ,
+	 { { 1 , 1 , 2 , 2 , 2 , 1 , 3 , 3 , 3 } ,
+	   { 1 , -1 , CSPBlock::kLE , 0 } } );
+ auto t = Solver::new_Solver( "TableCSPSolver" );
+ b.register_Solver( t );
+
+ int other = 0;  // the identity of another owner
+
+ // a write lock of another thread: compute() waits until it is given back
+ {
+  std::latch held( 1 );
+  std::latch release( 1 );
+  std::atomic< bool > done = false;
+  int status = Solver::kUnEval;
+  std::thread holder( [ & ]() {
+   assert( b.lock( & other ) );
+   held.count_down();
+   release.wait();
+   b.unlock( & other );
+   } );
+  held.wait();
+  std::thread solver( [ & ]() {
+   status = t->compute();
+   done = true;
+   } );
+  std::this_thread::sleep_for( std::chrono::milliseconds( 100 ) );
+  assert( ! done );
+  release.count_down();
+  holder.join();
+  solver.join();
+  assert( done && ( status == Solver::kOK ) );
+  }
+
+ // a write lock of another owner in this thread
+ assert( b.lock( & other ) );
+ assert( t->compute() == Solver::kBlockLocked );
+ b.unlock( & other );
+
+ // a write lock of the identity of the Solver, as lent to it
+ assert( b.lock( t->id() ) );
+ assert( t->compute() == Solver::kOK );
+ assert( b.is_owned_by( t->id() ) );
+ b.unlock( t->id() );
+
+ // FlatZincCSPSolver, with a backend that is not found
+ auto f = Solver::new_Solver( "FlatZincCSPSolver" );
+ f->set_par( FlatZincCSPSolver::strFlatZincSolver ,
+	     std::string( "no-such-flatzinc-backend" ) );
+ b.register_Solver( f );
+ assert( b.lock( & other ) );
+ assert( f->compute() == Solver::kBlockLocked );
+ b.unlock( & other );
+ assert( f->compute() == Solver::kError );
+
+ // the CSPBlock is free after compute()
+ assert( b.lock( & other ) );
+ b.unlock( & other );
+
+ b.unregister_Solvers( true );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -2994,6 +3072,7 @@ int main( void )
  test_copy();
  test_copy_structure();
  test_table_solver();
+ test_solver_lock();
  test_flatzinc_solver();
  test_backend_process();
 
