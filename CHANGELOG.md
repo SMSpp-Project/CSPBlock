@@ -247,6 +247,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- a change of the weights of the `CSPBlock` [see
+  `Block::set_objective_weight()`] goes on as one that changes no data: its
+  `BlockWeightMod` reached `add_Modification()` as a change of the abstract
+  representation, which threw as one that the physical representation
+  cannot follow; the unit test changes the weights of a `CSPBlock`
+
 - the module builds with the Boost of SMS++ (1.72 or later), and not only
   with Boost 1.80 or later, which the use of Boost.Process by
   `FlatZincCSPSolver` required for the whole module: Boost.Process takes

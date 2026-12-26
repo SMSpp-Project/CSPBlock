@@ -1003,7 +1003,8 @@ class CSPBlock : public Block
   * since the physical representation would lose it; the abstract change
   * has been made by then, and stays. A Modification issued by the CSPBlock
   * itself, or by a sub-Block, which has digested it already, goes
-  * on untouched. With a structure, a fixing of an indicator of a
+  * on untouched, and so does a BlockWeightMod [see
+  * Block::set_objective_weight()], which changes no data. With a structure, a fixing of an indicator of a
   * sub-Block, which the sub-Block digests, stays in it: it changes neither
   * the domain of the father nor those of the other sub-Block holding the
   * same variable, the sub-Block of a decomposition being solved apart. */

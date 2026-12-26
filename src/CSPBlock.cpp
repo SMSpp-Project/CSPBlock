@@ -3055,10 +3055,12 @@ void CSPBlock::add_values( Subset && nms , v_v_int && values ,
 void CSPBlock::add_Modification( sp_Mod mod , ChnlName chnl )
 {
  // a change of the abstract representation made by someone else is brought
- // into the physical one; what this CSPBlock issues itself, and what a
- // sub-Block has digested already, goes on untouched
+ // into the physical one; what this CSPBlock issues itself, what a
+ // sub-Block has digested already, and a change of the weights [see
+ // Block::set_objective_weight()], which changes no data, go on untouched
  if( mod->concerns_Block() && ( mod->get_Block() == this ) &&
      ( ! std::dynamic_pointer_cast< const GroupModification >( mod ) ) &&
+     ( ! std::dynamic_pointer_cast< const BlockWeightMod >( mod ) ) &&
      ( ! digest_domain_Modification( mod , chnl ) ) &&
      ( ! digest_cost_Modification( mod , chnl ) ) )
   throw( std::logic_error( "CSPBlock::add_Modification: a change of the "

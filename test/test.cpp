@@ -3049,6 +3049,28 @@ static void test_solver_lock( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a change of the weights [see Block::set_objective_weight()] changes no
+/// data of the CSPBlock, and goes on rather than being refused as a change
+/// of the abstract representation that the physical one cannot follow
+
+static void test_weights( void )
+{
+ CSPBlock b;
+ b.load( CSPBlock::v_v_int( 3 , { 0 , 1 , 2 , 3 } ) ,
+	 { CSPBlock::kAllDifferent } , { { 0 , 1 , 2 } } , { {} } );
+ b.generate_abstract_variables();
+ b.generate_abstract_constraints();
+ b.generate_objective();
+
+ b.set_objective_weight( 0.5 );
+ b.set_constraints_weight( 2 );
+ b.set_weight( 3 );
+ assert( ( b.get_objective_weight() == 3 ) &&
+	 ( b.get_constraints_weight() == 3 ) );
+ assert( b.is_feasible( std::span< const int >( v_int{ 0 , 1 , 2 } ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -3075,6 +3097,7 @@ int main( void )
  test_solver_lock();
  test_flatzinc_solver();
  test_backend_process();
+ test_weights();
 
  std::cout << "CSPBlock: all tests passed" << std::endl;
  return( 0 );
