@@ -37,10 +37,13 @@ CSPBkINC = -I$(CSPBkSDR)/include
 # compatibility shim for Boost.Process 1, which the sources include from
 # boost/process/v1: a Boost older than 1.86 has it only at the top of
 # boost/process, and for each header there one in $(CSPBkSHIM) includes it,
-# as in the CMake build [see shim/boost_process_v1.hpp.in]
+# as in the CMake build [see shim/boost_process_v1.hpp.in]; the headers of
+# Boost are looked for in $(BOOST_ROOT), in the usual directories and in
+# those that the compiler searches by itself, as on MSYS2 [see
+# extlib/makefile-sysinc]
 CSPBkBOOST = $(firstword $(foreach d, $(libBOOSTBSCDIR)/include /usr/include \
-	/usr/local/include /opt/homebrew/include /opt/local/include, \
-	$(if $(wildcard $(d)/boost/process.hpp),$(d))))
+	/usr/local/include /opt/homebrew/include /opt/local/include \
+	$(SMSppSYSDIRS), $(if $(wildcard $(d)/boost/process.hpp),$(d))))
 CSPBkSHIM = $(CSPBkSDR)/obj/boost-shim
 ifeq ($(wildcard $(CSPBkBOOST)/boost/process/v1/child.hpp),)
 CSPBkBPH = $(filter-out %/v2.hpp,$(wildcard $(CSPBkBOOST)/boost/process/*.hpp))

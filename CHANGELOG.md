@@ -247,6 +247,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the makefiles also look for the headers of Boost in the directories that
+  the compiler searches by itself, where MSYS2 has them: not finding them,
+  they took Boost for one older than 1.80 and linked `-lboost_filesystem`,
+  which a Boost 1.80 or later does not need and MSYS2 does not have
+
 - a change of the weights of the `CSPBlock` [see
   `Block::set_objective_weight()`] goes on as one that changes no data: its
   `BlockWeightMod` reached `add_Modification()` as a change of the abstract
