@@ -102,7 +102,8 @@ namespace SMSpp_di_unipi_it
  * backend, so that it prints its last assignment and its statistics when
  * stopped; the process is terminated, with those it started, only if it is
  * still running \f$\max\{ 1 , T / 10 \}\f$ seconds after the limit
- * \f$T\f$.
+ * \f$T\f$. The process is run by Boost.Process, on the compiled
+ * Boost.Filesystem below Boost 1.80, which the build then links.
  *
  * compute() writes every variable of the CSPBlock as an output_var, so that
  * the backend prints its value, and leaves the inactive constraints out; it

@@ -31,9 +31,10 @@
 #include <cstring>
 #include <functional>
 
-// Boost.Process 1, header-only on the std::filesystem, from its v1
-// directory [see the shim in CMakeLists.txt for a Boost older than 1.86]
-#define BOOST_PROCESS_USE_STD_FS
+// Boost.Process 1 from its v1 directory [see the shim in CMakeLists.txt for
+// a Boost older than 1.86], on the std::filesystem from Boost 1.80, where
+// the build defines BOOST_PROCESS_USE_STD_FS, and on the compiled
+// Boost.Filesystem before [see CMakeLists.txt]
 #include <boost/process/v1/args.hpp>
 #include <boost/process/v1/child.hpp>
 #include <boost/process/v1/exe.hpp>
@@ -74,7 +75,7 @@ std::filesystem::path resolve( const std::string & file )
  namespace fs = std::filesystem;
  fs::path exe( file );
  if( ! exe.has_parent_path() )
-  try { exe = bp::search_path( file ); }
+  try { exe = bp::search_path( file ).string(); }
   catch( ... ) { return( std::filesystem::path() ); }
  if( exe.empty() )
   return( std::filesystem::path() );

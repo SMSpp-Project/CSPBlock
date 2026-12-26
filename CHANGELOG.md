@@ -247,6 +247,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the module builds with the Boost of SMS++ (1.72 or later), and not only
+  with Boost 1.80 or later, which the use of Boost.Process by
+  `FlatZincCSPSolver` required for the whole module: Boost.Process takes
+  its paths from the `std::filesystem` (`BOOST_PROCESS_USE_STD_FS`) only
+  from Boost 1.80 on, and from the compiled Boost.Filesystem before, which
+  CMake and the makefiles now link below 1.80 to the library and to the
+  stand-in for the backend (and the package configuration file finds), so
+  that the module, `FlatZincCSPSolver` included, is built on Boost 1.74 of
+  Debian 12 and Ubuntu 22.04 and 1.75 of RHEL 9 as well
+
 - `FlatZincCSPSolver::compute()` and `TableCSPSolver::compute()` hold the
   mutex of the `Solver` by a `std::unique_lock`, rather than by `lock()`
   and `unlock()` by hand, which an exception of what they call in between

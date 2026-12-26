@@ -48,7 +48,7 @@ CSPBkOBJ := $(CSPBkOBJ) $(SMS++OBJ)
 CSPBkINC := $(CSPBkINC) $(SMS++INC)
 
 # external libraries for CSPBlock
-CSPBkLIB = $(SMS++LIB)
+CSPBkLIB = $(SMS++LIB) $(CSPBkBPLIB)
 
 # the objects as the shared libraries of the module and of those whose
 # objects it takes [see SMS++/lib/makefile-shared]

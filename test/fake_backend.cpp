@@ -55,8 +55,8 @@
 #include <thread>
 #include <vector>
 
-// Boost.Process 1, as in FlatZincCSPSolver.cpp
-#define BOOST_PROCESS_USE_STD_FS
+// Boost.Process 1, as in FlatZincCSPSolver.cpp, with BOOST_PROCESS_USE_STD_FS
+// from the build from Boost 1.80 [see CMakeLists.txt]
 #include <boost/process/v1/args.hpp>
 #include <boost/process/v1/child.hpp>
 #include <boost/process/v1/exe.hpp>

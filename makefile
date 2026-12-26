@@ -18,6 +18,7 @@
 #   Output: $(CSPBkOBJ)  = the final object(s) / library                     #
 #           $(CSPBkH)    = the .h files to include                           #
 #           $(CSPBkINC)  = the -I$( source directory )                       #
+#           $(CSPBkBPLIB) = Boost.Filesystem, for Boost.Process below 1.80   #
 #                                                                            #
 #                             Antonio Frangioni                              #
 #                         Dipartimento di Informatica                        #
@@ -45,6 +46,20 @@ ifeq ($(wildcard $(CSPBkBOOST)/boost/process/v1/child.hpp),)
 CSPBkBPH = $(filter-out %/v2.hpp,$(wildcard $(CSPBkBOOST)/boost/process/*.hpp))
 CSPBkSHIMH = $(addprefix $(CSPBkSHIM)/boost/process/v1/,$(notdir $(CSPBkBPH)))
 CSPBkINC += -I$(CSPBkSHIM)
+endif
+
+# Boost.Process takes its paths from the std::filesystem from Boost 1.80 on,
+# where BOOST_PROCESS_USE_STD_FS selects it, and from the compiled
+# Boost.Filesystem before, which $(CSPBkBPLIB) links from the lib directory
+# beside the headers, as in the CMake build
+CSPBkBOOSTV = $(shell sed -n 's/^.define BOOST_VERSION //p' \
+	$(CSPBkBOOST)/boost/version.hpp)
+ifeq ($(shell test 0$(CSPBkBOOSTV) -ge 108000 && echo y),y)
+CSPBkBPDEF = -DBOOST_PROCESS_USE_STD_FS
+CSPBkBPLIB =
+else
+CSPBkBPDEF =
+CSPBkBPLIB = -L"$(dir $(CSPBkBOOST))lib" -lboost_filesystem
 endif
 
 CSPBkH   = $(CSPBkSDR)/include/CSPBlock.h \
@@ -76,7 +91,7 @@ $(CSPBkSDR)/obj/CSPBlock.o: $(CSPBkSDR)/src/CSPBlock.cpp \
 $(CSPBkSDR)/obj/FlatZincCSPSolver.o: \
 	$(CSPBkSDR)/src/FlatZincCSPSolver.cpp $(CSPBkH) $(CSPBkSHIMH) $(SMS++OBJ)
 	$(CC) -c $(CSPBkSDR)/src/FlatZincCSPSolver.cpp -o $@ \
-	$(CSPBkINC) $(SMS++INC) $(SW)
+	$(CSPBkINC) $(SMS++INC) $(CSPBkBPDEF) $(SW)
 
 $(CSPBkSDR)/obj/TableCSPSolver.o: \
 	$(CSPBkSDR)/src/TableCSPSolver.cpp $(CSPBkH) $(SMS++OBJ)

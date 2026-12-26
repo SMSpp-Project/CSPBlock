@@ -48,6 +48,6 @@ CSPBkOBJ := $(CSPBkOBJ)
 CSPBkINC := $(CSPBkINC)
 
 # external libraries for CSPBlock
-CSPBkLIB =
+CSPBkLIB = $(CSPBkBPLIB)
 
 ############################ End of makefile #################################
