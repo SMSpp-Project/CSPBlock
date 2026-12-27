@@ -253,6 +253,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `tools/install_flatzinc_backends.ps1` stops when `choco install` fails,
+  in place of going on without the package
+
 - the makefiles also look for the headers of Boost in the directories that
   the compiler searches by itself, where MSYS2 has them: not finding them,
   they took Boost for one older than 1.80 and linked `-lboost_filesystem`,
