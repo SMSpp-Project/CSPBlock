@@ -52,6 +52,7 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::CSPConstraint;
  using SMSpp_di_unipi_it::CumulativeConstraint;
  using SMSpp_di_unipi_it::ElementConstraint;
+ using SMSpp_di_unipi_it::HalfReifiedConstraint;
  using SMSpp_di_unipi_it::NotEqualConstraint;
  using SMSpp_di_unipi_it::TableConstraint;
 
