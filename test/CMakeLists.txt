@@ -29,16 +29,10 @@ add_test(NAME ${modName}_unit_test
 
 # the stand-in for the backend of FlatZincCSPSolver, which the unit test
 # finds on the PATH [see fake_backend.cpp and BSPar-process.txt]
+find_package(Threads REQUIRED)
 add_executable(${modName}_fake_backend fake_backend.cpp)
-target_link_libraries(${modName}_fake_backend PRIVATE Boost::boost
-        ${CSPBLOCK_BOOST_PROCESS_LIB})
-target_compile_definitions(${modName}_fake_backend PRIVATE
-        ${CSPBLOCK_BOOST_PROCESS_DEF})
+target_link_libraries(${modName}_fake_backend PRIVATE Threads::Threads)
 target_compile_features(${modName}_fake_backend PRIVATE cxx_std_20)
-if (EXISTS ${CSPBLOCK_BOOST_SHIM_DIR})
-    target_include_directories(${modName}_fake_backend PRIVATE
-            ${CSPBLOCK_BOOST_SHIM_DIR})
-endif ()
 add_dependencies(${modName}_unit_test ${modName}_fake_backend)
 set_tests_properties(${modName}_unit_test PROPERTIES ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:$<TARGET_FILE_DIR:${modName}_fake_backend>")

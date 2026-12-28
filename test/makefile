@@ -63,9 +63,8 @@ $(DIR)/$(BNAME): $(MOBJ) $(DIR)/battery.o
 	$(CC) -o $(DIR)/$(BNAME) $(DIR)/battery.o $(MOBJ) $(MLIB) $(SW)
 
 # the unit test finds it on the PATH, e.g., PATH=.:$PATH
-$(DIR)/$(FNAME): $(DIR)/fake_backend.cpp $(CSPBkSHIMH)
-	$(CC) -o $(DIR)/$(FNAME) $(DIR)/fake_backend.cpp $(MINC) $(CSPBkBPDEF) \
-	$(CSPBkBPLIB) $(SW)
+$(DIR)/$(FNAME): $(DIR)/fake_backend.cpp
+	$(CC) -o $(DIR)/$(FNAME) $(DIR)/fake_backend.cpp -pthread $(SW)
 
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 

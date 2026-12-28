@@ -33,9 +33,6 @@ data/.extracted*
 *.gcno
 *.gcda
 
-# --- the shim of Boost.Process of the makefile build --------
-obj/boost-shim/
-
 # --- Test binaries ------------------------------------------
 test/CSPBlock_unit_test
 

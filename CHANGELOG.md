@@ -174,6 +174,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `FlatZincCSPSolver` runs its backend by `SMSppRunner`, the runner of the
+  core (`details/SMSppRunner.h` of SMS++), in place of its own function on
+  Boost.Process 1: with no shell, the null device as its standard input,
+  its standard output read as it comes and its standard error left as that
+  of the program, in a group of processes of its own (a Job Object on
+  Windows) ended at the time limit by `SIGTERM` and, one second later,
+  `SIGKILL`; the module no longer needs Boost.Process, the compiled
+  Boost.Filesystem below Boost 1.80 nor the shim of `boost/process/v1`,
+  which are gone from CMake, the makefiles and the package configuration
+  file, and `test/fake_backend.cpp` starts its copy by the shell
+
 - `set_structure()` asked for the structure that the `CSPBlock` has already
   changes nothing, so that the sub-Block keep their data (e.g., a copy
   given the BlockConfig of its original by `BranchAndXSolver`); before, it
@@ -252,6 +263,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [see `shim/boost_process_v1.hpp.in`]
 
 ### Fixed
+
+- `FlatZincCSPSolver` on Windows puts its backend in the Job Object before
+  it starts (it is created suspended), so that a process that the backend
+  starts at once is ended with it at the time limit, and under POSIX a
+  file that is not a program leaves no zombie, both defects of the runner
+  of Boost.Process 1 that it used
 
 - `tools/install_flatzinc_backends.ps1` stops when `choco install` fails,
   in place of going on without the package

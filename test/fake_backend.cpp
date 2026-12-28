@@ -14,9 +14,11 @@
  *
  * - "exit127": ends with 127, the status of a command that could not be run;
  *
- * - "tree": starts a copy of itself, which writes the file named by the
- *   second argument if it is still alive after 3 seconds, and waits for 120
- *   seconds, i.e., beyond any time limit of the test;
+ * - "tree": starts a copy of itself, found on the PATH by the shell (the
+ *   name of this program and the second argument have no blank), which
+ *   writes the file named by the second argument if it is still alive
+ *   after 3 seconds, and waits for 120 seconds, i.e., beyond any time
+ *   limit of the test;
  *
  * - "unsat": prints =====UNSATISFIABLE=====;
  *
@@ -47,6 +49,7 @@
 /*--------------------------------------------------------------------------*/
 
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -54,14 +57,6 @@
 #include <string>
 #include <thread>
 #include <vector>
-
-// Boost.Process 1, as in FlatZincCSPSolver.cpp, with BOOST_PROCESS_USE_STD_FS
-// from the build from Boost 1.80 [see CMakeLists.txt]
-#include <boost/process/v1/args.hpp>
-#include <boost/process/v1/child.hpp>
-#include <boost/process/v1/exe.hpp>
-
-namespace bp = boost::process::v1;
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- MAIN ------------------------------------*/
@@ -138,9 +133,12 @@ int main( int argc , char ** argv )
   return( 127 );
 
  if( ( mode == "tree" ) && ( argc > 2 ) ) {
-  const std::vector< std::string > args = { "alive" , argv[ 2 ] };
-  bp::child copy( bp::exe = std::string( argv[ 0 ] ) , bp::args = args );
-  copy.detach();
+  // by the shell, which finds the copy on the PATH, from a thread that
+  // waits for it, so that the copy is in the group of this process
+  const auto copy = std::filesystem::path( argv[ 0 ] ).filename().string() +
+                    " alive " + argv[ 2 ];
+  std::thread( [ copy ]( void ) { (void) std::system( copy.c_str() ); }
+	       ).detach();
   std::this_thread::sleep_for( std::chrono::seconds( 120 ) );
   return( 0 );
   }

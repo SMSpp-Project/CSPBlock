@@ -23,7 +23,6 @@
 #include <fstream>
 #include <random>
 #include <sstream>
-#include <thread>
 
 #include <cctype>
 #include <cmath>
@@ -31,18 +30,7 @@
 #include <cstring>
 #include <functional>
 
-// Boost.Process 1 from its v1 directory [see the shim in CMakeLists.txt for
-// a Boost older than 1.86], on the std::filesystem from Boost 1.80, where
-// the build defines BOOST_PROCESS_USE_STD_FS, and on the compiled
-// Boost.Filesystem before [see CMakeLists.txt]
-#include <boost/process/v1/args.hpp>
-#include <boost/process/v1/child.hpp>
-#include <boost/process/v1/exe.hpp>
-#include <boost/process/v1/group.hpp>
-#include <boost/process/v1/io.hpp>
-#include <boost/process/v1/search_path.hpp>
-
-namespace bp = boost::process::v1;
+#include "details/SMSppRunner.h"
 
 #include "C05Function.h"
 #include "FlatZincCSPSolver.h"
@@ -68,26 +56,12 @@ SMSpp_insert_in_factory_cpp_0( FlatZincCSPSolver );
 namespace {
 
 /// the path of the executable \p file, looked for on the PATH if it has no
-/// directory, empty if it is not found or not executable
+/// directory (on Windows with the extensions of PATHEXT), empty if it is not
+/// found or not executable
 
 std::filesystem::path resolve( const std::string & file )
 {
- namespace fs = std::filesystem;
- fs::path exe( file );
- if( ! exe.has_parent_path() )
-  try { exe = bp::search_path( file ).string(); }
-  catch( ... ) { return( std::filesystem::path() ); }
- if( exe.empty() )
-  return( std::filesystem::path() );
-
- std::error_code ec;
- const auto st = fs::status( exe , ec );
- const auto x = fs::perms::owner_exec | fs::perms::group_exec |
-                fs::perms::others_exec;
- if( ec || ( ! fs::is_regular_file( st ) ) ||
-     ( ( st.permissions() & x ) == fs::perms::none ) )
-  return( std::filesystem::path() );
- return( exe );
+ return( SMSppRunner::search_path( file , SMSppRunner::path_extensions() ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -122,13 +96,15 @@ std::filesystem::path temp_file( std::string name )
  }
 
 /*--------------------------------------------------------------------------*/
-/// runs the executable \p exe with the arguments \p args, its standard
-/// output collected into \p out, which \p watch, if any, is shown each time
-/// it grows with the seconds elapsed, the process being terminated if it
-/// returns true; returns 0 if the process ended by itself, 1 if it was
-/// terminated because it ran for \p maxtime seconds, 2 if \p watch
-/// terminated it, and -1 if it could not be run; \p elapsed is the time
-/// it ran
+/// runs the executable \p exe with the arguments \p args by the runner of
+/// the core [see details/SMSppRunner.h], in a group of processes of its
+/// own, so that the time limit ends the whole tree of processes it starts;
+/// its standard output is collected into \p out (its standard error is
+/// that of the program), which \p watch, if any, is shown each time it
+/// grows with the seconds elapsed, the process being ended if it returns
+/// true; returns 0 if the process ended by itself, 1 if it was ended
+/// because it ran for \p maxtime seconds, 2 if \p watch ended it, and -1
+/// if it could not be run; \p elapsed is the time it ran
 
 int run( const std::filesystem::path & exe ,
 	 const std::vector< std::string > & args , double maxtime ,
@@ -137,84 +113,54 @@ int run( const std::filesystem::path & exe ,
 	  {} )
 {
  elapsed = 0;
+ out.clear();
  if( exe.empty() )
   return( -1 );
 
- // the standard output of the process goes to a temporary file
- const auto ofile = temp_file( "fzncsp_out_XXXXXX" );
- if( ofile.empty() )
-  return( -1 );
+ std::vector< std::string > argv{ exe.string() };
+ argv.insert( argv.end() , args.begin() , args.end() );
 
- // the process in a group of its own, i.e., a process group or a job
- // object, so that the time limit terminates the whole tree of processes
- // it starts
- bp::group grp;
- bp::child backend;
  const auto start = std::chrono::steady_clock::now();
- try {
-  backend = bp::child( bp::exe = exe.string() , bp::args = args ,
-		       bp::std_out > ofile.string() , grp );
-  }
- catch( ... ) {  // the process could not be started
-  std::error_code ec;
-  std::filesystem::remove( ofile , ec );
-  return( -1 );
-  }
-
- // what the process has written so far is read as it grows: the file is
- // opened anew each time from where the last read stopped, since a stream
- // kept open may not see what is written after it has met the end of the
- // file (the end of file of stdio is sticky on BSD and macOS)
- out.clear();
- const auto grow = [ & ]( void ) {
-  std::ifstream read( ofile , std::ios::binary );
-  if( ! read.is_open() )
-   return( false );
-  read.seekg( std::streamoff( out.size() ) );
-  if( ! read )
-   return( false );
-  std::ostringstream buf;
-  buf << read.rdbuf();
-  const auto more = buf.str();
-  out += more;
-  return( ! more.empty() );
-  };
-
- const bool finite = maxtime < Inf< double >();
- int terminated = 0;
- for( ; ; ) {
-  std::error_code ec;
+ const auto since = [ & start ]( void ) {
   const std::chrono::duration< double > el =
    std::chrono::steady_clock::now() - start;
-  elapsed = el.count();
-  if( watch && grow() && watch( out , elapsed ) ) {
-   grp.terminate( ec );
-   backend.wait( ec );
-   terminated = 2;
-   break;
-   }
-  if( ( ! backend.running( ec ) ) || ec )  // ended by itself, or no more
-   break;                                  // to be waited for
-  if( finite && ( elapsed >= maxtime ) ) {  // the time limit is reached
-   grp.terminate( ec );
-   backend.wait( ec );
-   terminated = 1;
-   break;
-   }
-  std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
-  }
+  return( el.count() );
+  };
 
- // read the rest of the output of the process back
- grow();
- if( ( terminated != 2 ) && watch )
+ SMSppRunner::Options o;
+ o.merge_error = false;
+ o.grace = std::chrono::milliseconds( 1000 );
+ if( maxtime < Inf< double >() )
+  o.timeout = std::chrono::milliseconds( std::int64_t(
+	       std::ceil( 1000 * std::clamp( maxtime , 0.001 , 1e9 ) ) ) );
+ bool grown = false;
+ o.output = [ & ]( const char * b , std::size_t n ) {
+  out.append( b , n );
+  grown = true;
+  };
+ bool watched = false;  // whether watch has ended it
+ if( watch )
+  o.stop = [ & ]( void ) {
+   if( ! grown )
+    return( false );
+   grown = false;
+   return( watched = watch( out , since() ) );
+   };
+
+ const auto r = SMSppRunner::run( exe , argv , o );
+ elapsed = since();
+ if( ( ! watched ) && watch )
   watch( out , elapsed );
- std::error_code ec;
- std::filesystem::remove( ofile , ec );
 
- if( ( ! terminated ) && ( backend.exit_code() == 127 ) )
+ using S = SMSppRunner::Status;
+ if( watched )
+  return( 2 );
+ if( r.status == S::timed_out )
+  return( 1 );
+ if( ( r.status == S::not_started ) ||
+     ( ( r.status == S::exited ) && ( r.code == 127 ) ) )
   return( -1 );  // the status of a command that could not be run
-
- return( terminated );
+ return( 0 );
  }
 
 /*--------------------------------------------------------------------------*/
