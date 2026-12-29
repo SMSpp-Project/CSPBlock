@@ -174,6 +174,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the helpers of the toolchains of `tools/install_*.sh` (`.ps1`) read the
+  columns `license` and `users` of `packages.tsv`, the same as in the
+  installers of the other modules and in `INSTALL.sh` (`INSTALL.ps1`)
+
 - `FlatZincCSPSolver` runs its backend by `SMSppRunner`, the runner of the
   core (`details/SMSppRunner.h` of SMS++), in place of its own function on
   Boost.Process 1: with no shell, the null device as its standard input,

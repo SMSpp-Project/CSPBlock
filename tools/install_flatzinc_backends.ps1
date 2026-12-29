@@ -115,8 +115,8 @@ function Initialize-Tc
 {
     $script:Toolchain = Get-TcDefault $Toolchain
     if ((Get-TcField $script:Toolchain os) -ne "windows") {
-        [Console]::Error.WriteLine(
-            "${script:Toolchain}: no toolchain of windows [see toolchains.tsv]")
+        [Console]::Error.WriteLine("${script:Toolchain}: no toolchain " +
+                                   "of windows [see toolchains.tsv]")
         exit 2
     }
     $script:Manager = Get-TcManager $script:Toolchain
@@ -432,15 +432,16 @@ function Get-TcManager
     return (Get-TcField $Key manager)
 }
 
-# The field $Field (name, role, modules, dir, windir, or a manager: apt,
-# aur, msys2, brew, choco, vcpkg) of the dependency $Name of packages.tsv,
-# "" if it is "-"
+# The field $Field (name, role, modules, dir, windir, license, users, or a
+# manager: apt, aur, msys2, brew, choco, vcpkg) of the dependency $Name of
+# packages.tsv, "" if it is "-"
 function Get-PkgField
 {
     param([string]$Name, [string]$Field)
 
     $cols = @{ name = 0; role = 1; apt = 2; aur = 3; msys2 = 4; brew = 5;
-               choco = 6; vcpkg = 7; modules = 8; dir = 9; windir = 10 }
+               choco = 6; vcpkg = 7; modules = 8; dir = 9; windir = 10;
+               license = 11; users = 12 }
     foreach ($f in @(Get-TcRecords $env:SMSPP_PACKAGES)) {
         if ($f[0] -eq $Name) {
             $i = $cols[$Field]
@@ -464,8 +465,8 @@ function Get-PkgNames
 
 # What the manager $Manager gives of the dependency $Name: the names of its
 # packages separated by ",", + if nothing is to be installed,
-# @<Module>/<what>[:<backend>] if an installer installs it, @cplex or
-# @torch, and "" if it is not available [see packages.tsv]
+# @<Module>/<what>[:<backend>] if an installer installs it, and "" if it is
+# not available [see packages.tsv]
 function Get-PkgName
 {
     param([string]$Name, [string]$Manager)
